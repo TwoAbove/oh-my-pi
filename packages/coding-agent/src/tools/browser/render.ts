@@ -2,8 +2,7 @@
  * TUI renderer for the browser tool.
  *
  * Mirrors the `eval` tool look: each `run` invocation is shown as a JS code
- * cell with status icon, optional output, and expand/collapse handling. `open`
- * and `close` actions render as compact status lines.
+ * cell; `open`, `close`, and `extract` render as compact status lines.
  */
 import type { Component } from "@oh-my-pi/pi-tui";
 import { Text } from "@oh-my-pi/pi-tui";
@@ -18,7 +17,7 @@ import { replaceTabs, shortenPath } from "../render-utils";
 const BROWSER_DEFAULT_PREVIEW_LINES = 10;
 
 interface BrowserRenderArgs {
-	action?: "open" | "close" | "run";
+	action?: "open" | "close" | "run" | "extract";
 	name?: string;
 	url?: string;
 	code?: string;
@@ -154,7 +153,7 @@ function renderOpenOrCloseLine(
 	output: string,
 	theme: Theme,
 ): Component {
-	const action = (details?.action ?? args.action ?? "open") as "open" | "close" | "run";
+	const action = (details?.action ?? args.action ?? "open") as "open" | "close" | "run" | "extract";
 	const status = cellStatus(isPartial, isError);
 	const icon =
 		status === "complete" ? "done" : status === "error" ? "error" : status === "running" ? "running" : "pending";
@@ -164,6 +163,8 @@ function renderOpenOrCloseLine(
 		const all = args.all === true || (args.name === undefined && details?.name === undefined);
 		title = all ? "Close all tabs" : `Close ${tabLabel(args, details)}`;
 		if (args.kill) title += " (kill)";
+	} else if (action === "extract") {
+		title = `Extract ${tabLabel(args, details)}`;
 	} else {
 		title = `Open ${tabLabel(args, details)}`;
 	}

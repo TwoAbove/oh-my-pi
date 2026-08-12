@@ -39,7 +39,12 @@ export {
 } from "./browser/aria/aria-snapshot";
 export { cmuxSnapshotToObservation, mapWaitUntil, resolveCmuxKind, serializeEval } from "./browser/cmux/rpc";
 export { CmuxSocketClient } from "./browser/cmux/socket-client";
-export { extractReadableFromHtml, type ReadableFormat, type ReadableResult } from "./browser/readable";
+export {
+	extractReadableFromHtml,
+	MAX_HOST_READABLE_HTML_BYTES,
+	type ReadableFormat,
+	type ReadableResult,
+} from "./browser/readable";
 export { DEFAULT_RELAY_URL, type RelayKind, resolveRelayKind } from "./browser/relay/kind";
 export type { Observation, ObservationEntry } from "./browser/tab-protocol";
 
@@ -54,7 +59,7 @@ const appSchema = type({
 });
 
 const browserSchema = type({
-	action: type("'open' | 'close' | 'run'").describe("operation"),
+	action: type("'open' | 'close' | 'run' | 'extract'").describe("operation"),
 	"name?": type("string").describe("tab id (default 'main')"),
 	"url?": type("string").describe("url to open"),
 	"app?": appSchema,
@@ -68,6 +73,7 @@ const browserSchema = type({
 	),
 	"dialogs?": type("'accept' | 'dismiss'").describe("auto-handle dialogs"),
 	"code?": type("string").describe("js body to run in tab"),
+	"format?": type("'markdown' | 'text'").describe("readable extraction format"),
 	"timeout?": type("number").describe("timeout in seconds"),
 	"all?": type("boolean").describe("close every tab"),
 	"kill?": type("boolean").describe("also kill spawned-app browsers"),
@@ -131,10 +137,11 @@ function resolveBrowserKind(params: BrowserParams, session: ToolSession): Browse
 }
 
 /**
- * Browser tool: stateful, multi-tab. Three actions:
- * - `open`  → acquire/create a named tab on a browser kind (headless | spawned | connected) and optionally goto a url.
- * - `close` → release a named tab (or all tabs); dispose browser when refcount hits 0.
- * - `run`   → execute JS code against an existing tab with `page`/`browser`/`tab` helpers in scope.
+ * Browser tool: stateful, multi-tab. Four actions:
+ * - `open`    → acquire/create a named tab on a browser kind (headless | spawned | connected) and optionally goto a url.
+ * - `close`   → release a named tab (or all tabs); dispose browser when refcount hits 0.
+ * - `run`     → execute JS code against an existing tab with `page`/`browser`/`tab` helpers in scope.
+ * - `extract` → save the complete readable page to an artifact and return compact metadata.
  */
 export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolDetails> {
 	readonly name = "browser";
@@ -162,6 +169,10 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		{
 			caption: "Open a tab",
 			call: { action: "open", name: "docs", url: "https://example.com" },
+		},
+		{
+			caption: "Extract the complete readable page without putting it in context",
+			call: { action: "extract", name: "docs", format: "markdown" },
 		},
 		{
 			caption: "Read structured page data in the opened tab",
@@ -242,6 +253,8 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 					return await this.#close(name, params, details, timeoutMs, signal);
 				case "run":
 					return await this.#run(name, params, details, timeoutMs, signal);
+				case "extract":
+					return await this.#extract(name, params, details, timeoutMs, signal);
 				default:
 					throw new ToolError(`Unsupported action: ${(params as BrowserParams).action}`);
 			}
@@ -370,6 +383,48 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		return toolResult(details).text(details.result).done();
 	}
 
+	async #extract(
+		name: string,
+		params: BrowserParams,
+		details: BrowserToolDetails,
+		timeoutMs: number,
+		signal?: AbortSignal,
+	): Promise<AgentToolResult<BrowserToolDetails>> {
+		const format = params.format ?? "markdown";
+		const tab = getTab(name);
+		if (tab) {
+			details.browser = tab.browser.kind.kind;
+			details.url = tab.info.url;
+		}
+
+		const { returnValue } = await runInTab(name, {
+			code: `return await tab.extract(${JSON.stringify(format)});`,
+			timeoutMs,
+			signal,
+			session: this.session,
+		});
+		if (typeof returnValue !== "string") {
+			throw new ToolError(`Browser extraction returned no ${format} content.`);
+		}
+
+		const artifactId = await persistBrowserOutputArtifact(this.session, returnValue, "browser-extract");
+		const currentTab = getTab(name);
+		if (currentTab) {
+			details.browser = currentTab.browser.kind.kind;
+			details.url = currentTab.info.url;
+		}
+		const bytes = Buffer.byteLength(returnValue, "utf-8");
+		const lines = [
+			`Extracted complete ${format} from tab ${JSON.stringify(name)}`,
+			details.url ? `URL: ${details.url}` : null,
+			`Characters: ${returnValue.length}`,
+			`Bytes: ${bytes}`,
+			`Content: artifact://${artifactId}`,
+		].filter((line): line is string => line !== null);
+		details.result = lines.join("\n");
+		return toolResult(details).text(details.result).done();
+	}
+
 	async #run(
 		name: string,
 		params: BrowserParams,
@@ -411,7 +466,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		// text inline; the full text stays recoverable via the artifact footer
 		// when allocation succeeds.
 		const cappedText = await enforceInlineByteCap(textOnly, {
-			saveArtifact: full => saveBrowserOutputArtifact(this.session, full),
+			saveArtifact: full => persistBrowserOutputArtifact(this.session, full),
 		});
 		details.result = cappedText;
 		if (cappedText !== textOnly) {
@@ -424,16 +479,18 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 	}
 }
 
-/** Persist over-cap browser run output as a session artifact; mirrors the bash minimizer's save path. */
-async function saveBrowserOutputArtifact(session: ToolSession, fullText: string): Promise<string | undefined> {
-	try {
-		const alloc = await session.allocateOutputArtifact?.("browser-original");
-		if (!alloc?.path || !alloc.id) return undefined;
-		await Bun.write(alloc.path, fullText);
-		return alloc.id;
-	} catch {
-		return undefined;
+/** Persist complete browser output before returning any reduced inline representation. */
+export async function persistBrowserOutputArtifact(
+	session: ToolSession,
+	fullText: string,
+	toolType = "browser-original",
+): Promise<string> {
+	const alloc = await session.allocateOutputArtifact?.(toolType);
+	if (!alloc?.path || !alloc.id) {
+		throw new ToolError("Browser artifact storage is unavailable; refusing to truncate output.");
 	}
+	await Bun.write(alloc.path, fullText);
+	return alloc.id;
 }
 
 function describeBrowser(handle: BrowserHandle): string {

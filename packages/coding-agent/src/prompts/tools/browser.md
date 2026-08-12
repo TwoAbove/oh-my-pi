@@ -1,9 +1,10 @@
 Drives real Chromium tab; full puppeteer access via JS.
 
 <instruction>
-- Static content? `read` the URL. Browser only for JS execution, auth, interactive actions.
-- `open` → `run` — tabs survive calls and subagents, open once reuse.
+- Page content? Use the managed browser: `open` the URL, then `extract`. Use `web_search` only to discover URLs; its summary is not the source.
+- `open` → `extract`/`run` — tabs survive calls and subagents, open once reuse.
 - `run` scope: `page`, `browser`, `tab`, `display`, `assert`, `wait` available. `wait(fn)` polls until truthy — use instead of polling inside `tab.evaluate`.
+- `extract` defuddles the rendered DOM and saves the complete Markdown/text to an `artifact://` URI; read only the ranges you need. NEVER return `tab.extract()` from `run`.
 
 - `tab` helpers (drop to raw puppeteer `page` for anything uncovered):
   Element handles: `tab.ref("e5")` / `tab.id(n)` return a handle you call methods on directly — `(await tab.id(n)).click()`. Handles are NOT selectors: `tab.click`/`type`/`fill`/`waitFor*` take STRING selectors only. Snapshot refs work in any selector slot: `tab.click("e5")` ≡ `tab.click("aria-ref=e5")`.
@@ -25,5 +26,5 @@ Drives real Chromium tab; full puppeteer access via JS.
 </instruction>
 
 <critical>
-- MUST `open` before `run`. Default to `tab.observe()`; screenshot only for appearance. `code` runs with full Node access — not sandboxed.
+- MUST `open` before `extract` or `run`. With no `app`, this is the managed stealth-patched Chromium; NEVER attach to a personal browser. Default to `extract` for page text and `tab.observe()` for interaction; screenshot only for appearance. `code` runs with full Node access — not sandboxed.
 </critical>
