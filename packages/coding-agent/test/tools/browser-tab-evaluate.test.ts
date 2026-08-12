@@ -151,6 +151,37 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser tab evaluation", () => {
 		}
 	}, 30_000);
 
+	it("returns completed work when interception cleanup fails and recycles the worker", async () => {
+		const tool = new BrowserTool(makeSession());
+		const name = `interception-cleanup-recovery-${process.pid}`;
+		const url = "data:text/html,<title>cleanup recovery</title>";
+
+		try {
+			await tool.execute("open", { action: "open", name, url });
+			const result = await tool.execute("run", {
+				action: "run",
+				name,
+				code: `
+					await page.setRequestInterception(true);
+					page.setRequestInterception = async () => {
+						throw new Error("simulated cleanup failure");
+					};
+					return "completed";
+				`,
+			});
+			expect(result.content).toEqual([{ type: "text", text: "completed" }]);
+
+			const followup = await tool.execute("run", {
+				action: "run",
+				name,
+				code: "return tab.url();",
+			});
+			expect(followup.content).toEqual([{ type: "text", text: url }]);
+		} finally {
+			await tool.execute("close", { action: "close", name, kill: true });
+		}
+	}, 30_000);
+
 	it("fires a once request handler exactly once and clears it between runs", async () => {
 		const server = Bun.serve({
 			port: 0,

@@ -36,7 +36,6 @@ import {
 	type ShakeRegion,
 	type SummaryOptions,
 	shouldCompact,
-	shouldUseOpenAiRemoteCompaction,
 	shouldUseProviderNativeCompaction,
 } from "@oh-my-pi/pi-agent-core/compaction";
 import {
@@ -151,6 +150,10 @@ const PRUNE_CACHE_WARM_SUFFIX_TOKENS = 8_000;
  * still-warm prefix is busted by the flush. 90 min leaves margin over the 1h TTL.
  */
 const PRUNE_IDLE_FLUSH_MS = 90 * 60_000;
+
+function hasAnthropicCompactionAnchor(preparation: CompactionPreparation): boolean {
+	return !!preparation.previousPreserveData && "anthropicNativeCompaction" in preparation.previousPreserveData;
+}
 
 /**
  * Hysteresis band for the post-maintenance "did we actually create headroom?"
@@ -594,7 +597,8 @@ export class SessionMaintenance {
 		try {
 			this.#host.disconnectFromAgent();
 			await this.#host.abort({ goalReason: "internal", preserveCompaction: true });
-			if (!this.#model) {
+			const activeModel = this.#model;
+			if (!activeModel) {
 				throw new Error("No model selected");
 			}
 
@@ -616,7 +620,9 @@ export class SessionMaintenance {
 			const requireProviderRemote = Boolean(compactMode?.requiresRemote && !effectiveSettings.remoteEndpoint);
 			let compactionCandidates = this.#getCompactionModelCandidates(
 				availableModels,
-				requireProviderRemote ? shouldUseOpenAiRemoteCompaction : undefined,
+				requireProviderRemote
+					? candidate => shouldUseProviderNativeCompaction(candidate, effectiveSettings, activeModel)
+					: undefined,
 			);
 			if (requireProviderRemote && compactionCandidates.length === 0) {
 				this.#host.emitNotice(
@@ -636,6 +642,7 @@ export class SessionMaintenance {
 				}
 				throw new Error("Nothing to compact (session too small)");
 			}
+			const anthropicAnchor = hasAnthropicCompactionAnchor(preparation);
 
 			let hookCompaction: CompactionResult | undefined;
 			let fromExtension = false;
@@ -661,11 +668,22 @@ export class SessionMaintenance {
 			}
 
 			const compactionPrep = await this.#prepareCompactionFromHooks(preparation, hookCompaction);
+			if (anthropicAnchor && compactionPrep.kind === "fromHook") {
+				throw new NativeCompactionError(
+					new Error("Extension compaction cannot replace a reusable Anthropic compaction boundary"),
+				);
+			}
+			if (anthropicAnchor && compactMode?.name === "snapcompact") {
+				throw new NativeCompactionError(
+					new Error("Snapcompact cannot replace a reusable Anthropic compaction boundary"),
+				);
+			}
 
 			// Strategy honored on manual /compact too. Custom instructions (public
 			// user focus OR internal plan-mode guidance) imply a directed LLM
 			// summary; a text-only model cannot read snapcompact frames.
 			const wantsSnapcompact =
+				!anthropicAnchor &&
 				compactionPrep.kind !== "fromHook" &&
 				effectiveSettings.strategy === "snapcompact" &&
 				!customInstructions &&
@@ -1539,8 +1557,20 @@ export class SessionMaintenance {
 		options?: SummaryOptions,
 		precomputedCandidates?: Model[],
 	): Promise<CompactionResult> {
-		const candidates =
+		const activeModel = this.#model;
+		if (!activeModel) throw this.#buildCompactionAuthError();
+		const allCandidates =
 			precomputedCandidates ?? this.#getCompactionModelCandidates(this.#host.modelRegistry.getAvailable());
+		const candidates = hasAnthropicCompactionAnchor(preparation)
+			? allCandidates.filter(candidate =>
+					shouldUseProviderNativeCompaction(candidate, preparation.settings, activeModel),
+				)
+			: allCandidates;
+		if (hasAnthropicCompactionAnchor(preparation) && candidates.length === 0) {
+			throw new NativeCompactionError(
+				new Error("No compaction candidate can preserve the Anthropic compaction boundary"),
+			);
+		}
 		const telemetry = resolveTelemetry(this.#host.agent.telemetry, this.#host.sessionId());
 		let nativeCompactionFailure: { error: NativeCompactionError; provider: string } | undefined;
 
@@ -1550,7 +1580,7 @@ export class SessionMaintenance {
 			if (
 				nativeCompactionFailure &&
 				(candidate.provider !== nativeCompactionFailure.provider ||
-					!shouldUseProviderNativeCompaction(candidate, preparation.settings))
+					!shouldUseProviderNativeCompaction(candidate, preparation.settings, activeModel))
 			) {
 				throw nativeCompactionFailure.error;
 			}
@@ -1564,6 +1594,7 @@ export class SessionMaintenance {
 					signal,
 					{
 						...options,
+						activeModel,
 						metadata: this.#host.agent.metadataForProvider(candidate.provider),
 						convertToLlm: messages => this.#host.convertToLlmForSideRequest(messages),
 						telemetry,
@@ -2279,7 +2310,8 @@ export class SessionMaintenance {
 				}
 			}
 
-			if (!this.#model) {
+			const activeModel = this.#model;
+			if (!activeModel) {
 				await this.#host.emitSessionEvent({
 					type: "auto_compaction_end",
 					action,
@@ -2426,6 +2458,7 @@ export class SessionMaintenance {
 					return rescueRewroteHistory ? { ...base, historyRewritten: true } : base;
 				}
 			}
+			const anthropicAnchor = hasAnthropicCompactionAnchor(preparation);
 
 			let hookCompaction: CompactionResult | undefined;
 			let fromExtension = false;
@@ -2459,6 +2492,14 @@ export class SessionMaintenance {
 			}
 
 			const compactionPrep = await this.#prepareCompactionFromHooks(preparation, hookCompaction);
+			if (anthropicAnchor && compactionPrep.kind === "fromHook") {
+				throw new NativeCompactionError(
+					new Error("Extension compaction cannot replace a reusable Anthropic compaction boundary"),
+				);
+			}
+			if (anthropicAnchor && action === "snapcompact") {
+				action = "context-full";
+			}
 
 			let summary: string;
 			let shortSummary: string | undefined;
@@ -2570,7 +2611,13 @@ export class SessionMaintenance {
 				details = snapcompactResult.details;
 				preserveData = { ...(compactionPrep.preserveData ?? {}), ...(snapcompactResult.preserveData ?? {}) };
 			} else {
-				const candidates = this.#getCompactionModelCandidates(availableModels);
+				const allCandidates = this.#getCompactionModelCandidates(availableModels);
+				const preparationSettings = preparation.settings;
+				const candidates = anthropicAnchor
+					? allCandidates.filter(candidate =>
+							shouldUseProviderNativeCompaction(candidate, preparationSettings, activeModel),
+						)
+					: allCandidates;
 				const retrySettings = this.#host.settings.getGroup("retry");
 				const telemetry = resolveTelemetry(this.#host.agent.telemetry, this.#host.sessionId());
 				let compactResult: CompactionResult | undefined;
@@ -2592,7 +2639,7 @@ export class SessionMaintenance {
 					if (
 						nativeCompactionFailure &&
 						(candidate.provider !== nativeCompactionFailure.provider ||
-							!shouldUseProviderNativeCompaction(candidate, preparation.settings))
+							!shouldUseProviderNativeCompaction(candidate, preparation.settings, activeModel))
 					) {
 						throw nativeCompactionFailure.error;
 					}
@@ -2607,6 +2654,7 @@ export class SessionMaintenance {
 								undefined,
 								autoCompactionSignal,
 								{
+									activeModel,
 									promptOverride: this.#host.obfuscateTextForProvider(compactionPrep.hookPrompt),
 									extraContext: compactionPrep.hookContext,
 									remoteInstructions: this.#host.baseSystemPrompt().join("\n\n"),

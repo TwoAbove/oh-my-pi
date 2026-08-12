@@ -2518,11 +2518,22 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			if (selectedModelAbort) {
 				sessionManager.appendMessage(selectedModelAbort);
 				existingBranch = logger.time("getRecoveredUserTailBranch", () => sessionManager.getBranch());
-				existingSession = logger.time("loadRecoveredUserTailContext", () =>
-					deobfuscateSessionContext(sessionManager.buildSessionContext(), obfuscator),
-				);
+				// Final model-aware rebuild runs below after recovery is complete.
 			}
 		}
+		// The initial context pass intentionally had no active model and therefore
+		// expanded Anthropic native markers to raw durable history. Rebuild
+		// unconditionally after final model resolution so only an eligible,
+		// model-matching boundary reaches the first provider request.
+		existingSession = logger.time("loadFinalSessionContext", () =>
+			deobfuscateSessionContext(
+				sessionManager.buildSessionContext({
+					activeModel: model,
+					remoteCompactionEnabled: settings.get("compaction.remoteEnabled"),
+				}),
+				obfuscator,
+			),
+		);
 
 		// Restricted sessions do not discover or evaluate custom command modules.
 		const customCommandsResult: CustomCommandsLoadResult =
