@@ -1534,6 +1534,7 @@ function mapOptionsForApi<TApi extends Api>(
 			if (!reasoning || !model.reasoning || options?.disableReasoning || options?.forceReasoningOff) {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					requestModelId: resolveWireModelId(model, undefined),
 					thinkingEnabled: false,
 					toolChoice: mapAnthropicToolChoice(options?.toolChoice),
@@ -1546,6 +1547,7 @@ function mapOptionsForApi<TApi extends Api>(
 			if (thinkingBudget <= 0) {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					requestModelId: resolveWireModelId(model, undefined),
 					thinkingEnabled: false,
 					toolChoice: mapAnthropicToolChoice(options?.toolChoice),
@@ -1565,6 +1567,7 @@ function mapOptionsForApi<TApi extends Api>(
 			if (thinkingMode === "anthropic-adaptive") {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					requestModelId: resolveWireModelId(model, reasoning),
 					thinkingEnabled: true,
 					effort,
@@ -1577,6 +1580,7 @@ function mapOptionsForApi<TApi extends Api>(
 			if (ANTHROPIC_USE_INTERLEAVED_THINKING) {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					requestModelId: resolveWireModelId(model, reasoning),
 					thinkingEnabled: true,
 					thinkingBudgetTokens: thinkingBudget,
@@ -1599,6 +1603,7 @@ function mapOptionsForApi<TApi extends Api>(
 			if (thinkingBudget <= 0) {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					requestModelId: resolveWireModelId(model, undefined),
 					thinkingEnabled: false,
 					toolChoice: mapAnthropicToolChoice(options?.toolChoice),
@@ -1608,6 +1613,7 @@ function mapOptionsForApi<TApi extends Api>(
 			} else {
 				return castApi<"anthropic-messages">({
 					...base,
+					anthropicCompaction: options?.anthropicCompaction,
 					maxTokens,
 					requestModelId: resolveWireModelId(model, reasoning),
 					thinkingEnabled: true,

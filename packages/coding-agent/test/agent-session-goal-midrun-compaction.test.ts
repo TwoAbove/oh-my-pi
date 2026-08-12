@@ -78,15 +78,16 @@ describe("AgentSession mid-run threshold compaction", () => {
 
 	async function createHarness(
 		settingsOverride: Record<string, unknown> = {},
-		options: { extensionRunner?: ExtensionRunner } = {},
+		options: { extensionRunner?: ExtensionRunner; replayCompaction?: boolean } = {},
 	): Promise<{
 		session: AgentSession;
 		observedContexts: string[][];
 		sessionManager: SessionManager;
 	}> {
 		const observedContexts: string[][] = [];
-		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
-		if (!model) throw new Error("Expected claude-sonnet-4-5 model to exist");
+		const modelId = options.replayCompaction ? "claude-sonnet-4-6" : "claude-sonnet-4-5";
+		const model = getBundledModel("anthropic", modelId);
+		if (!model) throw new Error(`Expected ${modelId} model to exist`);
 
 		const modelRegistry = sharedModelRegistry;
 		const settings = Settings.isolated({
@@ -102,6 +103,33 @@ describe("AgentSession mid-run threshold compaction", () => {
 			...settingsOverride,
 		});
 		const sessionManager = SessionManager.inMemory(tempDir.path());
+		const oldBoundary = {
+			provider: model.provider,
+			model: model.id,
+			content: "old native boundary",
+			encryptedContent: "old-encrypted",
+		};
+		const initialMessages: AgentMessage[] = [];
+		if (options.replayCompaction) {
+			sessionManager.appendCompaction(
+				"Old remote compaction",
+				"Old remote compaction",
+				"no-kept-entry",
+				10_000,
+				undefined,
+				false,
+				{ anthropicNativeCompaction: oldBoundary },
+			);
+			initialMessages.push(
+				compactionModule.createCompactionSummaryMessage(
+					"Old remote compaction",
+					10_000,
+					new Date().toISOString(),
+					"Old remote compaction",
+					compactionModule.anthropicNativeCompactionPayload(oldBoundary),
+				),
+			);
+		}
 
 		const mockBashTool: AgentTool = {
 			name: "bash",
@@ -114,36 +142,56 @@ describe("AgentSession mid-run threshold compaction", () => {
 		let call = 0;
 		const agent = new Agent({
 			getApiKey: () => "test-key",
-			initialState: { model, systemPrompt: ["Test"], tools: [mockBashTool], messages: [] },
+			initialState: { model, systemPrompt: ["Test"], tools: [mockBashTool], messages: initialMessages },
 			convertToLlm,
 			streamFn: (_model, context) => {
 				const index = call++;
 				observedContexts.push(context.messages.map(message => JSON.stringify(message)));
 				const stream = new AssistantMessageEventStream();
-				const isToolTurn = index === 0;
-				const message = isToolTurn
+				const isReplayCompactionTurn = options.replayCompaction === true && index === 0;
+				const isToolTurn = !options.replayCompaction && index === 0;
+				const message = isReplayCompactionTurn
 					? {
 							role: "assistant" as const,
-							content: [
-								{ type: "toolCall" as const, id: `tc-${index}`, name: "bash", arguments: { cmd: "pwd" } },
-							],
+							content: [],
 							api: "anthropic-messages" as const,
-							provider: "anthropic" as const,
-							model: "claude-sonnet-4-5",
+							provider: model.provider,
+							model: model.id,
 							usage: highUsage(50_000),
-							stopReason: "toolUse" as const,
+							stopReason: "stop" as const,
+							stopDetails: { type: "compaction" as const },
+							providerPayload: {
+								type: "anthropicCompactionHistory" as const,
+								provider: model.provider,
+								model: model.id,
+								content: "replacement native boundary",
+								encryptedContent: "replacement-encrypted",
+							},
 							timestamp: Date.now(),
 						}
-					: {
-							role: "assistant" as const,
-							content: [{ type: "text" as const, text: "All done." }],
-							api: "anthropic-messages" as const,
-							provider: "anthropic" as const,
-							model: "claude-sonnet-4-5",
-							usage: highUsage(200),
-							stopReason: "stop" as const,
-							timestamp: Date.now(),
-						};
+					: isToolTurn
+						? {
+								role: "assistant" as const,
+								content: [
+									{ type: "toolCall" as const, id: `tc-${index}`, name: "bash", arguments: { cmd: "pwd" } },
+								],
+								api: "anthropic-messages" as const,
+								provider: model.provider,
+								model: model.id,
+								usage: highUsage(50_000),
+								stopReason: "toolUse" as const,
+								timestamp: Date.now(),
+							}
+						: {
+								role: "assistant" as const,
+								content: [{ type: "text" as const, text: "All done." }],
+								api: "anthropic-messages" as const,
+								provider: model.provider,
+								model: model.id,
+								usage: highUsage(200),
+								stopReason: "stop" as const,
+								timestamp: Date.now(),
+							};
 				queueMicrotask(() => {
 					stream.push({ type: "start", partial: message });
 					stream.push({ type: "done", reason: message.stopReason, message });
@@ -174,6 +222,47 @@ describe("AgentSession mid-run threshold compaction", () => {
 			details: {},
 		}));
 	}
+
+	it("replaces a replay-triggered native boundary and continues the interrupted turn", async () => {
+		const { session, observedContexts, sessionManager } = await createHarness({}, { replayCompaction: true });
+
+		await session.prompt("finish the interrupted turn");
+
+		expect(observedContexts).toHaveLength(2);
+		expect(observedContexts[0].join("\n")).toContain("old native boundary");
+		const continuationContext = observedContexts[1].map(message => JSON.parse(message) as AgentMessage);
+		const continuationBoundaries = continuationContext.filter(
+			message =>
+				"providerPayload" in message &&
+				compactionModule.getAnthropicNativeCompactionPayloadData(message.providerPayload)?.content ===
+					"replacement native boundary",
+		);
+		expect(continuationBoundaries).toHaveLength(1);
+		const persistedCompactionResponses = sessionManager
+			.getBranch()
+			.filter(
+				entry =>
+					entry.type === "message" &&
+					"providerPayload" in entry.message &&
+					compactionModule.getAnthropicNativeCompactionPayloadData(entry.message.providerPayload) !== undefined,
+			);
+		expect(persistedCompactionResponses).toHaveLength(0);
+		const finalMessage = session.agent.state.messages.at(-1);
+		if (finalMessage?.role !== "assistant") throw new Error("Expected final assistant response");
+		expect(finalMessage.content).toEqual([{ type: "text", text: "All done." }]);
+
+		const replacementEntry = sessionManager.getBranch().findLast(entry => entry.type === "compaction");
+		expect(
+			replacementEntry?.type === "compaction"
+				? compactionModule.getPreservedAnthropicNativeCompactionData(replacementEntry.preserveData)
+				: undefined,
+		).toEqual({
+			provider: "anthropic",
+			model: "claude-sonnet-4-6",
+			content: "replacement native boundary",
+			encryptedContent: "replacement-encrypted",
+		});
+	});
 
 	it("compacts in place between tool-call turns outside goal mode", async () => {
 		const { session, observedContexts } = await createHarness();

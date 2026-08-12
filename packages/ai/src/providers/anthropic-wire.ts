@@ -125,6 +125,13 @@ export type FallbackBlockParam = {
 	to: { model: string };
 };
 
+/** Provider-native compacted conversation history replay block. */
+export type CompactionBlockParam = {
+	type: "compaction";
+	content: string;
+	encrypted_content?: string;
+};
+
 export type ContentBlockParam =
 	| TextBlockParam
 	| ImageBlockParam
@@ -134,6 +141,7 @@ export type ContentBlockParam =
 	| WebSearchToolResultBlockParam
 	| ThinkingBlockParam
 	| RedactedThinkingBlockParam
+	| CompactionBlockParam
 	| FallbackBlockParam;
 
 /**
@@ -216,9 +224,18 @@ export type FallbackParam = {
 	speed?: "fast";
 };
 
-/** Claude Code context-management beta payload. */
+export type ContextManagementEdit =
+	| { type: "clear_thinking_20251015"; keep: "all" }
+	| {
+			type: "compact_20260112";
+			trigger: { type: "input_tokens"; value: number };
+			pause_after_compaction: true;
+			instructions?: string;
+	  };
+
+/** Anthropic context-management beta payload. */
 export type ContextManagement = {
-	edits: Array<{ type: "clear_thinking_20251015"; keep: "all" }>;
+	edits: ContextManagementEdit[];
 };
 
 export type MessageCreateParams = {
@@ -260,6 +277,7 @@ export type StopReason =
 	| "pause_turn"
 	| "refusal"
 	| "sensitive"
+	| "compaction"
 	| "model_context_window_exceeded";
 
 export type CacheCreation = {
@@ -319,12 +337,14 @@ export type ResponseContentBlock =
 	| { type: "tool_use"; id: string; name: string; input?: Record<string, unknown> | null }
 	| ServerToolUseBlockParam
 	| WebSearchToolResultBlockParam
+	| { type: "compaction"; content?: string | null; encrypted_content?: string | null }
 	| { type: "fallback"; from: { model: string }; to: { model: string } };
 
 export type ContentBlockDelta =
 	| { type: "text_delta"; text: string }
 	| { type: "input_json_delta"; partial_json: string }
 	| { type: "thinking_delta"; thinking: string }
+	| { type: "compaction_delta"; content?: string | null; encrypted_content?: string | null }
 	| { type: "signature_delta"; signature: string };
 
 export type StopDetails = {

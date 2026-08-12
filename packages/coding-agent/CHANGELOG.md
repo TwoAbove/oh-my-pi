@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added provider-native Anthropic context compaction with exact, provider-bound replay across persisted sessions.
+- Added first-class browser page extraction: `action: "extract"` runs Defuddle over the rendered DOM, stores the complete Markdown or text in a session artifact, and returns compact size metadata plus its `artifact://` URI.
+
 ## [17.2.15] - 2026-08-12
 
 ### Added
@@ -427,10 +432,6 @@
 - Fixed the Python RPC client dropping context, compaction, OAuth URL, and terminal-settlement fields.
 - Fixed the browser tool ignoring the url parameter when opening a new tab on an attached browser.
 - Fixed browser automation disrupting attached browsers by adopting the active foreground tab and avoiding raising new tabs during screenshots.
-### Added
-
-- Added first-class browser page extraction: `action: "extract"` runs Defuddle over the rendered DOM, stores the complete Markdown or text in a session artifact, and returns only compact size metadata plus its `artifact://` URI. Oversized browser output now fails if complete artifact persistence is unavailable instead of returning a lossy truncation.
-
 ## [17.2.1] - 2026-07-30
 
 ### Added

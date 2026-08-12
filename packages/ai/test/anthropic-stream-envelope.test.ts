@@ -7,7 +7,14 @@ import {
 	type AnthropicRequestOptions,
 } from "@oh-my-pi/pi-ai/providers/anthropic-client";
 import type { WebSearchToolResultBlockParam } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import type { AssistantMessageEvent, Context, Model, ModelSpec, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
+import type {
+	AssistantMessageEvent,
+	Context,
+	Model,
+	ModelSpec,
+	ProviderPayload,
+	ProviderSessionState,
+} from "@oh-my-pi/pi-ai/types";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { structuredCloneJSON } from "@oh-my-pi/pi-utils";
 import { withEnv } from "./helpers";
@@ -1774,5 +1781,339 @@ describe("anthropic stream envelope handling", () => {
 		expect(cacheControls[1]).toEqual({ type: "ephemeral" });
 		// PI_CACHE_RETENTION=short opts back out of the 1h default.
 		expect(cacheControls[2]).toEqual({ type: "ephemeral" });
+	});
+	it("accumulates nullable and split streamed compaction fields into a replay payload", async () => {
+		const compactionEvents: MockAnthropicEvent[] = [
+			{
+				type: "message_start",
+				message: { id: "msg_compaction", usage: { input_tokens: 120_000, output_tokens: 0 } },
+			},
+			{
+				type: "content_block_start",
+				index: 0,
+				content_block: { type: "compaction", content: null },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "compaction_delta", content: null },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "compaction_delta", encrypted_content: "enc_" },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "compaction_delta", content: "Compacted native ", encrypted_content: null },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "compaction_delta", content: "history.", encrypted_content: "compaction" },
+			},
+			{ type: "content_block_stop", index: 0 },
+			{
+				type: "message_delta",
+				delta: { stop_reason: "compaction" },
+				usage: { input_tokens: 120_000, output_tokens: 24 },
+			},
+			{ type: "message_stop" },
+		];
+		const client: AnthropicMessagesClientLike = {
+			messages: { create: () => createMockRequest(compactionEvents) },
+		};
+
+		const stream = streamAnthropic(model, context, {
+			client,
+			anthropicCompaction: { triggerTokens: 100_000 },
+		});
+		for await (const _ of stream) {
+			// drain stream
+		}
+		const result = await stream.result();
+
+		expect(result.stopReason).toBe("stop");
+		expect(result.content).toEqual([]);
+		expect(result.providerPayload).toEqual({
+			type: "anthropicCompactionHistory",
+			provider: "anthropic",
+			model: model.id,
+			content: "Compacted native history.",
+			encryptedContent: "enc_compaction",
+		});
+	});
+
+	it("replaces replayed compaction history with the newly emitted boundary", async () => {
+		const replayContext: Context = {
+			messages: [
+				{
+					role: "user",
+					content: "old summary",
+					providerPayload: {
+						type: "anthropicCompactionHistory",
+						provider: "anthropic",
+						model: model.id,
+						content: "Old native history.",
+						encryptedContent: "enc_old",
+					},
+					timestamp: Date.now(),
+				},
+				{ role: "user", content: "Continue", timestamp: Date.now() },
+			],
+		};
+		const client: AnthropicMessagesClientLike = {
+			messages: {
+				create: () =>
+					createMockRequest([
+						{
+							type: "message_start",
+							message: { id: "msg_recompaction", usage: { input_tokens: 190_000, output_tokens: 0 } },
+						},
+						{
+							type: "content_block_start",
+							index: 0,
+							content_block: {
+								type: "compaction",
+								content: "Replacement native history.",
+								encrypted_content: "enc_replacement",
+							},
+						},
+						{ type: "content_block_stop", index: 0 },
+						{
+							type: "message_delta",
+							delta: { stop_reason: "compaction" },
+							usage: { input_tokens: 190_000, output_tokens: 18 },
+						},
+						{ type: "message_stop" },
+					]),
+			},
+		};
+
+		const stream = streamAnthropic(model, replayContext, { client });
+		for await (const _ of stream) {
+			// drain stream
+		}
+		const result = await stream.result();
+		expect(result.stopReason).toBe("stop");
+		expect(result.stopDetails).toEqual({ type: "compaction" });
+
+		expect(result.providerPayload).toEqual({
+			type: "anthropicCompactionHistory",
+			provider: "anthropic",
+			model: model.id,
+			content: "Replacement native history.",
+			encryptedContent: "enc_replacement",
+		});
+	});
+
+	it("accepts an ordinary response when a requested compaction stays below its trigger", async () => {
+		const client: AnthropicMessagesClientLike = {
+			messages: { create: () => createMockRequest(createTextSuccessEvents("No compaction needed.")) },
+		};
+		const stream = streamAnthropic(model, context, {
+			client,
+			anthropicCompaction: { triggerTokens: 100_000 },
+		});
+		for await (const _ of stream) {
+			// drain stream
+		}
+		const result = await stream.result();
+
+		expect(result.stopReason).toBe("stop");
+		expect(result.providerPayload).toBeUndefined();
+		expect(JSON.parse(JSON.stringify(result.content))).toEqual([{ type: "text", text: "No compaction needed." }]);
+	});
+
+	it("replays compaction history with a conservative trigger when the context window is unknown", async () => {
+		const unknownContextModel = buildModel({
+			...model,
+			contextWindow: null,
+			compat: model.compatConfig,
+		} as ModelSpec<"anthropic-messages">);
+		const replayContext: Context = {
+			messages: [
+				{
+					role: "user",
+					content: "placeholder",
+					providerPayload: {
+						type: "anthropicCompactionHistory",
+						provider: "anthropic",
+						model: unknownContextModel.id,
+						content: "Native history.",
+						encryptedContent: null,
+					},
+					timestamp: Date.now(),
+				},
+				{ role: "user", content: "Continue", timestamp: Date.now() },
+			],
+		};
+		let capturedParams:
+			| {
+					context_management?: {
+						edits: Array<{
+							type: string;
+							trigger?: { type: string; value: number };
+							pause_after_compaction?: boolean;
+						}>;
+					};
+					messages: Array<{ role: string; content: unknown }>;
+			  }
+			| undefined;
+		const client: AnthropicMessagesClientLike = {
+			messages: {
+				create: params => {
+					capturedParams = params as typeof capturedParams;
+					return createMockRequest(createTextSuccessEvents("Continued."));
+				},
+			},
+		};
+
+		const stream = streamAnthropic(unknownContextModel, replayContext, { client });
+		for await (const _ of stream) {
+			// drain stream
+		}
+		const result = await stream.result();
+
+		expect(result.stopReason).toBe("stop");
+		expect(capturedParams?.context_management?.edits).toContainEqual({
+			type: "compact_20260112",
+			trigger: { type: "input_tokens", value: 50_000 },
+			pause_after_compaction: true,
+		});
+		expect(capturedParams?.messages[0]).toMatchObject({
+			role: "assistant",
+			content: [{ type: "compaction", content: "Native history." }],
+		});
+	});
+
+	it("rejects missing, empty, or duplicate compaction boundaries", async () => {
+		for (const contentBlocks of [
+			[],
+			[
+				{
+					type: "content_block_start",
+					index: 0,
+					content_block: { type: "compaction", content: null, encrypted_content: null },
+				},
+				{ type: "content_block_stop", index: 0 },
+			],
+			[
+				{
+					type: "content_block_start",
+					index: 0,
+					content_block: { type: "compaction", content: "one", encrypted_content: null },
+				},
+				{ type: "content_block_stop", index: 0 },
+				{
+					type: "content_block_start",
+					index: 1,
+					content_block: { type: "compaction", content: "two", encrypted_content: null },
+				},
+				{ type: "content_block_stop", index: 1 },
+			],
+		]) {
+			const events: MockAnthropicEvent[] = [
+				{
+					type: "message_start",
+					message: { id: "msg_bad_compaction", usage: { input_tokens: 120_000, output_tokens: 0 } },
+				},
+				...contentBlocks,
+				{
+					type: "message_delta",
+					delta: { stop_reason: "compaction" },
+					usage: { input_tokens: 120_000, output_tokens: 0 },
+				},
+				{ type: "message_stop" },
+			];
+			const client: AnthropicMessagesClientLike = {
+				messages: { create: () => createMockRequest(events) },
+			};
+			const stream = streamAnthropic(model, context, {
+				client,
+				anthropicCompaction: { triggerTokens: 100_000 },
+			});
+			for await (const _ of stream) {
+				// drain stream
+			}
+			const result = await stream.result();
+
+			expect(result.stopReason).toBe("error");
+			expect(result.providerPayload).toBeUndefined();
+			expect(result.errorMessage).toContain("exactly one non-empty compaction block");
+		}
+	});
+
+	it("replays native compaction only for the same provider and model on the official endpoint", () => {
+		const messages: Context["messages"] = [
+			{
+				role: "user",
+				content: "placeholder summary",
+				providerPayload: {
+					type: "anthropicCompactionHistory",
+					provider: "anthropic",
+					model: model.id,
+					content: "native history",
+					encryptedContent: null,
+				},
+				timestamp: Date.now(),
+			},
+			{ role: "user", content: "kept tail", timestamp: Date.now() },
+		];
+		expect(convertAnthropicMessages(messages, model, false)).toEqual([
+			{
+				role: "assistant",
+				content: [{ type: "compaction", content: "native history" }],
+			},
+			{ role: "user", content: "kept tail" },
+		]);
+
+		const invalidPayloads: ProviderPayload[] = [
+			{
+				type: "anthropicCompactionHistory",
+				provider: "other",
+				model: model.id,
+				content: "native history",
+				encryptedContent: null,
+			},
+			{
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				model: "claude-opus-4-6",
+				content: "native history",
+				encryptedContent: null,
+			},
+			{
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				content: "legacy native history",
+				encryptedContent: null,
+			} as unknown as ProviderPayload,
+		];
+		for (const providerPayload of invalidPayloads) {
+			const invalidMessages: Context["messages"] = [
+				{
+					role: "user",
+					content: "placeholder summary",
+					providerPayload,
+					timestamp: Date.now(),
+				},
+				{ role: "user", content: "kept tail", timestamp: Date.now() },
+			];
+			const converted = convertAnthropicMessages(invalidMessages, model, false);
+			expect(converted[0]).toEqual({ role: "user", content: "placeholder summary" });
+			expect(JSON.stringify(converted)).not.toContain('"type":"compaction"');
+		}
+
+		const proxyModel = buildModel({
+			...model,
+			baseUrl: "https://proxy.example.com/anthropic",
+			compat: model.compatConfig,
+		} as ModelSpec<"anthropic-messages">);
+		expect(convertAnthropicMessages(messages, proxyModel, false)[0]).toEqual({
+			role: "user",
+			content: "placeholder summary",
+		});
 	});
 });
