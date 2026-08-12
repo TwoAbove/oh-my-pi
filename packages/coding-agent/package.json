@@ -73,6 +73,8 @@
     "@opentelemetry/sdk-metrics": "catalog:",
     "@opentelemetry/sdk-trace-base": "catalog:",
     "@opentelemetry/sdk-trace-node": "catalog:",
+    "defuddle": "catalog:",
+    "linkedom": "catalog:",
     "mupdf": "catalog:",
     "puppeteer-core": "catalog:"
   },

@@ -46,4 +46,16 @@ describe("browser readable extraction", () => {
 		expect(result?.text).toContain("Apps SDK");
 		expect(result?.text).toContain("Build once, run in many places");
 	});
+
+	it("preserves readable content beyond the old inline limit", async () => {
+		const body = `${"full rendered page content ".repeat(24_000)}ENDZZSENTINEL`;
+		const result = await extractReadableFromHtml(
+			`<!doctype html><html><head><title>Large page</title></head><body><article><h1>Large page</h1><p>${body}</p></article></body></html>`,
+			"https://example.com/large",
+			"markdown",
+		);
+
+		expect(result?.markdown).toContain("ENDZZSENTINEL");
+		expect(Buffer.byteLength(result?.markdown ?? "", "utf-8")).toBeGreaterThan(500_000);
+	});
 });
