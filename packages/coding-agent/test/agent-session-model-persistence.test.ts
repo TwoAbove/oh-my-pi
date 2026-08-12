@@ -59,6 +59,26 @@ describe("AgentSession model persistence", () => {
 		return `${model.provider}/${model.id}`;
 	}
 
+	function assistantMessage(model: Model<Api>, text: string): AssistantMessage {
+		return {
+			role: "assistant",
+			content: [{ type: "text", text }],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: Date.now(),
+		};
+	}
+
 	async function writeRoleModelSession(
 		defaultRoleValue: string,
 		smolRoleValue: string,
@@ -181,6 +201,98 @@ describe("AgentSession model persistence", () => {
 
 		await created.session.setModel(nextModel);
 		expect(modelChangedCount).toBe(1);
+	});
+
+	it("re-expands raw history immediately when a live model switch invalidates an Anthropic boundary", async () => {
+		const nativeModel = getAnthropicModelOrThrow("claude-sonnet-4-6");
+		const otherModel = getAnthropicModelOrThrow("claude-sonnet-4-5");
+		const created = await createSession({ initialModel: nativeModel });
+		const firstKeptEntryId = created.session.sessionManager.appendMessage({
+			role: "user",
+			content: "durable history before native compaction",
+			timestamp: Date.now(),
+		});
+		created.session.sessionManager.appendCompaction(
+			"provider-native summary",
+			"native summary",
+			firstKeptEntryId,
+			100,
+			undefined,
+			false,
+			{
+				anthropicNativeCompaction: {
+					provider: nativeModel.provider,
+					model: nativeModel.id,
+					content: "opaque provider boundary",
+					encryptedContent: "encrypted-boundary",
+				},
+			},
+		);
+		created.session.sessionManager.appendMessage({
+			role: "user",
+			content: "message after native compaction",
+			timestamp: Date.now(),
+		});
+		created.session.agent.replaceMessages(created.session.buildDisplaySessionContext().messages);
+		expect(created.session.messages.map(message => message.role)).toEqual(["compactionSummary", "user", "user"]);
+
+		await created.session.setModel(otherModel);
+
+		expect(created.session.messages.map(message => message.role)).toEqual(["user", "user"]);
+		expect(JSON.stringify(created.session.messages)).toContain("durable history before native compaction");
+		expect(JSON.stringify(created.session.messages)).not.toContain("opaque provider boundary");
+
+		await created.session.setModel(nativeModel);
+		expect(created.session.messages.map(message => message.role)).toEqual(["compactionSummary", "user", "user"]);
+	});
+
+	it("re-expands raw history on resume when Anthropic remote replay is disabled", async () => {
+		const nativeModel = getAnthropicModelOrThrow("claude-sonnet-4-6");
+		const manager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), "resume-native"));
+		manager.appendModelChange(modelValue(nativeModel));
+		const firstKeptEntryId = manager.appendMessage({
+			role: "user",
+			content: "durable history before resumed compaction",
+			timestamp: Date.now(),
+		});
+		manager.appendMessage(assistantMessage(nativeModel, "durable answer before resumed compaction"));
+		manager.appendCompaction("provider-native summary", "native summary", firstKeptEntryId, 100, undefined, false, {
+			anthropicNativeCompaction: {
+				provider: nativeModel.provider,
+				model: nativeModel.id,
+				content: "opaque resumed boundary",
+				encryptedContent: "encrypted-boundary",
+			},
+		});
+		manager.appendMessage({
+			role: "user",
+			content: "message after resumed compaction",
+			timestamp: Date.now(),
+		});
+		manager.appendMessage(assistantMessage(nativeModel, "durable answer after resumed compaction"));
+		await manager.flush();
+		const sessionFile = manager.getSessionFile();
+		if (!sessionFile) throw new Error("Expected persisted native-compaction session");
+		await manager.close();
+
+		const restored = await createStartupResumeSession(
+			sessionFile,
+			Settings.isolated({ "compaction.remoteEnabled": false }),
+		);
+
+		expect(restored.session.messages.map(message => message.role)).toEqual([
+			"user",
+			"assistant",
+			"user",
+			"assistant",
+		]);
+		expect(JSON.stringify(restored.session.messages)).toContain("durable history before resumed compaction");
+		expect(JSON.stringify(restored.session.messages)).not.toContain("opaque resumed boundary");
+		expect(
+			restored.session.sessionManager
+				.buildSessionContext({ transcript: true })
+				.messages.some(message => message.role === "compactionSummary"),
+		).toBe(true);
 	});
 
 	it("persists the default role when explicitly requested", async () => {

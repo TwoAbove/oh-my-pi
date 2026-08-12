@@ -1,7 +1,7 @@
 Drives real Chromium tab; full puppeteer access via JS.
 
 <instruction>
-- Page content? Use the managed browser: `open` the URL, then `extract`. Use `web_search` only to discover URLs; its summary is not the source.
+- For static content, use `read` (not browser). Use `extract` for rendered, authenticated, or interactive content; `web_search` may discover sources, but its summaries are not source text.
 - `open` → `extract`/`run` — tabs survive calls and subagents, open once reuse.
 - `run` scope: `page`, `browser`, `tab`, `display`, `assert`, `wait` available. `wait(fn)` polls until truthy — use instead of polling inside `tab.evaluate`.
 - `extract` defuddles the rendered DOM and saves the complete Markdown/text to an `artifact://` URI; read only the ranges you need. NEVER return `tab.extract()` from `run`.
@@ -26,5 +26,5 @@ Drives real Chromium tab; full puppeteer access via JS.
 </instruction>
 
 <critical>
-- MUST `open` before `extract` or `run`. With no `app`, this is the managed stealth-patched Chromium; NEVER attach to a personal browser. Default to `extract` for page text and `tab.observe()` for interaction; screenshot only for appearance. `code` runs with full Node access — not sandboxed.
+- MUST `open` before `extract` or `run`. With no `app`, resolve the configured backend in order: relay, CDP, cmux, then headless; it may attach to personal or existing browser contexts. Default to `tab.observe()` for interaction; screenshot only for appearance. `code` runs with full Node access — not sandboxed.
 </critical>
