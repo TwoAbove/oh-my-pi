@@ -1949,34 +1949,40 @@ describe("compact() remote compaction failure handling", () => {
 		expect(result.summary).toContain("local summary");
 		expect(result.shortSummary).toBe("local short summary");
 	});
-	test("forwards explicit Anthropic compaction instructions", async () => {
+	test("keeps the active system contract out of Anthropic compaction instructions", async () => {
 		const preparation = makeNativeEligiblePreparation();
-		let received: SimpleStreamOptions["anthropicCompaction"];
-		await compact(preparation, makeAnthropicModel(), "test-key", "focus on decisions", undefined, {
-			remoteInstructions: "preserve the active system contract",
-			completeImpl: async (_model, _context, options) => {
-				received = options.anthropicCompaction;
-				return {
-					...localSummaryMessage(""),
-					api: "anthropic-messages",
+		const received: Array<SimpleStreamOptions["anthropicCompaction"]> = [];
+		const completeImpl = async (_model: Model, _context: Context, options: SimpleStreamOptions) => {
+			received.push(options.anthropicCompaction);
+			return {
+				...localSummaryMessage(""),
+				api: "anthropic-messages" as const,
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: [],
+				providerPayload: {
+					type: "anthropicCompactionHistory" as const,
 					provider: "anthropic",
 					model: "claude-sonnet-4-6",
-					content: [],
-					providerPayload: {
-						type: "anthropicCompactionHistory",
-						provider: "anthropic",
-						model: "claude-sonnet-4-6",
-						content: "compacted history",
-						encryptedContent: null,
-					},
-				};
-			},
+					content: "compacted history",
+					encryptedContent: null,
+				},
+			};
+		};
+
+		await compact(preparation, makeAnthropicModel(), "test-key", undefined, undefined, {
+			remoteInstructions: "preserve the active system contract",
+			completeImpl,
+		});
+		await compact(preparation, makeAnthropicModel(), "test-key", "focus on decisions", undefined, {
+			remoteInstructions: "preserve the active system contract",
+			completeImpl,
 		});
 
-		expect(received).toEqual({
-			triggerTokens: 50_000,
-			instructions: "preserve the active system contract\n\nfocus on decisions",
-		});
+		expect(received[0]).toEqual({ triggerTokens: 50_000 });
+		expect(received[1]?.instructions).toContain("You MUST summarize the conversation");
+		expect(received[1]?.instructions).toContain("Additional focus: focus on decisions");
+		expect(received[1]?.instructions).not.toContain("preserve the active system contract");
 	});
 
 	test("rejects missing, legacy, or empty Anthropic compaction boundaries without local completion", async () => {

@@ -1440,9 +1440,7 @@ export class SessionAdvisors {
 		const availableModels = this.#host.modelRegistry.getAvailable();
 		const allCandidates = this.#host.resolveCompactionModelCandidates(activeModel, availableModels);
 		const candidates = anthropicAnchor
-			? allCandidates.filter(candidate =>
-					shouldUseProviderNativeCompaction(candidate, compactionSettings, activeModel),
-				)
+			? allCandidates.filter(candidate => shouldUseAnthropicNativeCompaction(candidate, activeModel))
 			: allCandidates;
 		if (candidates.length === 0) {
 			if (anthropicAnchor) {

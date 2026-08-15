@@ -163,9 +163,16 @@ describe("issue #986 compaction auth fallback", () => {
 	}
 
 	async function createAnthropicAnchoredFallbackSession() {
-		const currentModel = getBundledModel("anthropic", "claude-sonnet-4-6");
+		const baseCurrentModel = getBundledModel("anthropic", "claude-sonnet-4-6");
 		const fallbackModel = getBundledModel("anthropic", "claude-opus-4-6");
-		if (!currentModel || !fallbackModel) throw new Error("Expected supported Anthropic compaction models");
+		const configuredCompactionModel = getBundledModel("openai", "gpt-5");
+		if (!baseCurrentModel || !fallbackModel || !configuredCompactionModel) {
+			throw new Error("Expected supported native compaction models");
+		}
+		const currentModel = {
+			...baseCurrentModel,
+			compactionModel: `${configuredCompactionModel.provider}/${configuredCompactionModel.id}`,
+		};
 		const settings = Settings.isolated({
 			"compaction.autoContinue": false,
 			"compaction.keepRecentTokens": 1,
@@ -211,7 +218,7 @@ describe("issue #986 compaction auth fallback", () => {
 			session.sessionManager.appendMessage(assistantMsg(assistantText));
 		}
 		session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
-		vi.spyOn(modelRegistry, "getAvailable").mockReturnValue([currentModel, fallbackModel]);
+		vi.spyOn(modelRegistry, "getAvailable").mockReturnValue([currentModel, fallbackModel, configuredCompactionModel]);
 		vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
 
 		const triggerAutoCompaction = async (): Promise<void> => {

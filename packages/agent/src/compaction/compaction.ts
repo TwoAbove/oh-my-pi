@@ -1526,10 +1526,10 @@ export async function compact(
 				countTokens(stringifyJson(anthropicMessages) ?? "") >= ANTHROPIC_NATIVE_COMPACTION_TRIGGER_TOKENS)
 		) {
 			try {
-				const instructions =
-					summaryOptions.remoteInstructions !== undefined && customInstructions !== undefined
-						? `${summaryOptions.remoteInstructions}\n\n${customInstructions}`
-						: (customInstructions ?? summaryOptions.remoteInstructions);
+				let instructions = summaryOptions.promptOverride;
+				if (customInstructions) {
+					instructions = `${instructions ?? SUMMARIZATION_PROMPT}\n\nAdditional focus: ${customInstructions}`;
+				}
 				const response = await instrumentedCompleteSimple(
 					model,
 					{ systemPrompt: [], messages: anthropicMessages },

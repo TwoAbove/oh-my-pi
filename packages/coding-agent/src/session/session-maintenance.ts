@@ -37,6 +37,7 @@ import {
 	type ShakeRegion,
 	type SummaryOptions,
 	shouldCompact,
+	shouldUseAnthropicNativeCompaction,
 	shouldUseProviderNativeCompaction,
 	withAnthropicNativeCompactionPreserveData,
 } from "@oh-my-pi/pi-agent-core/compaction";
@@ -1196,7 +1197,6 @@ export class SessionMaintenance {
 			this.#midTurnDeadEndPendingPrePrompt = false;
 		}
 
-
 		// Promote to a larger-context sibling before compacting, mirroring the
 		// pre-prompt (runPrePromptCompactionIfNeeded) and post-turn threshold
 		// (checkCompaction) paths. Without this, a long mid-turn tool loop that
@@ -1618,9 +1618,7 @@ export class SessionMaintenance {
 		const allCandidates =
 			precomputedCandidates ?? this.#getCompactionModelCandidates(this.#host.modelRegistry.getAvailable());
 		const candidates = hasAnthropicCompactionAnchor(preparation)
-			? allCandidates.filter(candidate =>
-					shouldUseProviderNativeCompaction(candidate, preparation.settings, activeModel),
-				)
+			? allCandidates.filter(candidate => shouldUseAnthropicNativeCompaction(candidate, activeModel))
 			: allCandidates;
 		if (hasAnthropicCompactionAnchor(preparation) && candidates.length === 0) {
 			throw new NativeCompactionError(
@@ -2690,11 +2688,8 @@ export class SessionMaintenance {
 				preserveData = { ...(compactionPrep.preserveData ?? {}), ...(snapcompactResult.preserveData ?? {}) };
 			} else {
 				const allCandidates = this.#getCompactionModelCandidates(availableModels);
-				const preparationSettings = preparation.settings;
 				const candidates = anthropicAnchor
-					? allCandidates.filter(candidate =>
-							shouldUseProviderNativeCompaction(candidate, preparationSettings, activeModel),
-						)
+					? allCandidates.filter(candidate => shouldUseAnthropicNativeCompaction(candidate, activeModel))
 					: allCandidates;
 				const retrySettings = this.#host.settings.getGroup("retry");
 				const telemetry = resolveTelemetry(this.#host.agent.telemetry, this.#host.sessionId());

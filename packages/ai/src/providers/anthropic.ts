@@ -1682,6 +1682,8 @@ function parseAnthropicWireUsage(value: unknown): AnthropicWireUsage | undefined
 			: {}),
 		...(cacheCreation === undefined ? {} : { cache_creation: cacheCreation }),
 	};
+}
+
 function isAnthropicCompactionHistoryPayload(
 	payload: ProviderPayload | undefined,
 	provider: string,
@@ -3293,7 +3295,12 @@ function applyCacheControlToLastBlock(blocks: ContentBlockParam[], cacheControl:
 		// Anthropic rejects cache_control on generated reasoning and fallback
 		// boundary blocks. Preserve the requested trailing boundary on every
 		// ordinary content block, including tool use and tool results.
-		if (block.type === "thinking" || block.type === "redacted_thinking" || block.type === "fallback") {
+		if (
+			block.type === "thinking" ||
+			block.type === "redacted_thinking" ||
+			block.type === "fallback" ||
+			block.type === "compaction"
+		) {
 			continue;
 		}
 		if ("cache_control" in block && block.cache_control != null) return false;

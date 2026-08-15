@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added provider-native Anthropic context compaction with exact, provider-bound replay across persisted sessions.
+- Added first-class browser page extraction: `action: "extract"` runs Defuddle over the rendered DOM, stores the complete Markdown or text in a session artifact, and returns compact size metadata plus its `artifact://` URI.
+
+### Fixed
+
+- Fixed Anthropic native compaction replacing the provider's summary prompt with the active agent system contract, which could produce continuation-shaped or empty compaction blocks and trigger fallback warnings.
+- Isolated each Puppeteer-backed browser tab in a child process so native Bun/JSC failures terminate one tab instead of the agent, with immediate pending-run rejection and orphan cleanup.
+
 ## [17.3.4] - 2026-08-14
 
 ### Changed
@@ -84,10 +94,6 @@
 - Fixed retry-fallback selection switching to a fallback model with a context window too small to hold the current session context.
 - Fixed OpenCode discovery ignoring `opencode.jsonc` files and rejecting comments in `opencode.json`.
 - Fixed WSL2 startup hanging forever when the Windows interop pipe is wedged: the WSL host-home discovery probes (`cmd.exe`, `wslpath`) now run under a 500ms hard timeout and fall back to the Linux `$HOME`/`~/.omp` candidates ([#8402](https://github.com/can1357/oh-my-pi/issues/8402)).
-### Added
-
-- Added provider-native Anthropic context compaction with exact, provider-bound replay across persisted sessions.
-- Added first-class browser page extraction: `action: "extract"` runs Defuddle over the rendered DOM, stores the complete Markdown or text in a session artifact, and returns compact size metadata plus its `artifact://` URI.
 
 ## [17.2.15] - 2026-08-12
 
