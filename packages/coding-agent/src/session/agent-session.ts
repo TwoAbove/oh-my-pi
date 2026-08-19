@@ -172,7 +172,6 @@ import sideChannelNoToolsReminder from "../prompts/system/side-channel-no-tools.
 import vibeModeActivePrompt from "../prompts/system/vibe-mode-active.md" with { type: "text" };
 import {
 	deobfuscateAssistantContent,
-	deobfuscateSessionContext,
 	deobfuscateToolArguments,
 	obfuscateProviderContext,
 } from "../secrets/message-transform";
@@ -7338,6 +7337,12 @@ export class AgentSession {
 			}
 		}
 		this.agent.setModel(model);
+		if (isChanging) {
+			// Anthropic native boundaries are model-bound. Rebuild immediately
+			// after the active model changes so the next request sees either the
+			// reusable boundary or the durable raw branch, never stale replay.
+			this.agent.replaceMessages(this.buildDisplaySessionContext().messages);
+		}
 		// Model mutations driven through ModelControls (explicit /model, prewalk
 		// hand-offs, retry-fallback, model cycling) funnel through this method,
 		// so this is the single point that notifies subscribers (ACP config
@@ -8633,10 +8638,10 @@ export class AgentSession {
 			this.#bash.finishSessionTransition(bashTransition, branchTransitioned);
 		}
 
-		// Update agent state — build display context to populate agent messages.
-		const stateContext = this.sessionManager.buildSessionContext();
-		const displayContext = deobfuscateSessionContext(stateContext, this.#obfuscator);
-		this.agent.replaceMessages(displayContext.messages);
+		// Update agent state through the provider boundary so native replay is
+		// classified against the current model and compaction settings.
+		const stateContext = this.buildDisplaySessionContext();
+		this.agent.replaceMessages(stateContext.messages);
 		this.#rehydrateCheckpointRewindState();
 		this.#advisors.resetSessionState({ preserveCost: true });
 		this.#todo.syncFromBranch();
@@ -8663,13 +8668,13 @@ export class AgentSession {
 				summaryEntry,
 				fromExtension: summaryText ? fromExtension : undefined,
 			});
-			const rawContext = this.sessionManager.buildSessionContext();
+			const resolvedContext = this.buildDisplaySessionContext();
 			return {
 				editorText,
 				editorImages,
 				cancelled: false,
 				summaryEntry,
-				sessionContext: rawContext,
+				sessionContext: resolvedContext,
 				askReanswerCommitted: isAskReanswerCompletion,
 			};
 		}
