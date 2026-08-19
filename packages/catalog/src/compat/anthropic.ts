@@ -16,6 +16,18 @@ import { applyCompatOverrides } from "./apply";
 
 const OFFICIAL_ANTHROPIC_URL = "https://api.anthropic.com";
 
+const ANTHROPIC_NATIVE_COMPACTION_MODEL_IDS: Record<string, true> = {
+	"claude-fable-5": true,
+	"claude-mythos-5": true,
+	"claude-mythos-preview": true,
+	"claude-opus-5": true,
+	"claude-opus-4-8": true,
+	"claude-opus-4-7": true,
+	"claude-opus-4-6": true,
+	"claude-sonnet-5": true,
+	"claude-sonnet-4-6": true,
+};
+
 /**
  * Official first-party Anthropic API. A missing baseUrl is official on purpose:
  * request dispatch falls back to `https://api.anthropic.com`. This is the one
@@ -142,6 +154,7 @@ export function buildAnthropicCompat(spec: ModelSpec<"anthropic-messages">): Res
 		// Long cache retention is only sent to the official API by default;
 		// proxies opt in explicitly via `compat.supportsLongCacheRetention: true`.
 		supportsLongCacheRetention: official,
+		supportsNativeCompaction: ANTHROPIC_NATIVE_COMPACTION_MODEL_IDS[spec.id] === true,
 		// First-party Claude API only. Bedrock/Vertex/Foundry and other
 		// Anthropic-compatible gateways reject mid-conversation system roles, so
 		// detection requires the canonical api.anthropic.com host plus a
