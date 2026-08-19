@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { normalizeTools } from "@oh-my-pi/pi-agent-core/agent-loop";
 import type { ToolCall, TSchema } from "@oh-my-pi/pi-ai";
 import {
@@ -10,7 +13,7 @@ import {
 import { validateToolCall } from "@oh-my-pi/pi-ai/utils/validation";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { type BrowserParams, BrowserTool } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { type BrowserParams, BrowserTool, persistBrowserOutputArtifact } from "@oh-my-pi/pi-coding-agent/tools/browser";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 
 function makeSession(): ToolSession {
@@ -51,6 +54,36 @@ describe("browser tool schema", () => {
 
 		expect(validateJsonSchemaValue(toolWireSchema(tool), call.arguments).success).toBe(true);
 		expect(validateToolCall([tool], call)).toEqual(call.arguments);
+	});
+
+	it("accepts first-class readable extraction calls", () => {
+		const tool = new BrowserTool(makeSession());
+		const arguments_ = { action: "extract", name: "docs", format: "markdown" };
+
+		expect(validateJsonSchemaValue(toolWireSchema(tool), arguments_).success).toBe(true);
+	});
+
+	it("persists browser output byte-for-byte and refuses lossy fallback", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "browser-artifact-"));
+		const artifactPath = path.join(tempDir, "full.txt");
+		const content = `start\n${"x".repeat(100_000)}\nEND_SENTINEL`;
+		try {
+			const id = await persistBrowserOutputArtifact(
+				{
+					...makeSession(),
+					allocateOutputArtifact: async () => ({ id: "full", path: artifactPath }),
+				},
+				content,
+			);
+
+			expect(id).toBe("full");
+			expect(await Bun.file(artifactPath).text()).toBe(content);
+			await expect(persistBrowserOutputArtifact(makeSession(), content)).rejects.toThrow(
+				/refusing to truncate output/,
+			);
+		} finally {
+			await fs.rm(tempDir, { recursive: true, force: true });
+		}
 	});
 
 	// Reproduces the regression the Codex review flagged on #3647: with default
@@ -111,6 +144,7 @@ describe("browser tool schema", () => {
 				wait_until: null,
 				dialogs: null,
 				code: "return 1;",
+				format: null,
 				timeout: null,
 				all: null,
 				kill: null,
