@@ -37,6 +37,10 @@ import { TERMINAL_OUTPUT_WORKER_ARG } from "./launch/terminal-output-worker-prot
 import { LSP_MUX_WORKER_ARG } from "./lsp/mux/protocol";
 import rootLicense from "./tools/browser/relay/extension-assets/LICENSE.txt" with { type: "text" };
 import thirdPartyNotices from "./tools/browser/relay/extension-assets/THIRD-PARTY-NOTICES.txt" with { type: "text" };
+import type {
+	WorkerInbound as BrowserWorkerInbound,
+	WorkerOutbound as BrowserWorkerOutbound,
+} from "./tools/browser/tab-protocol";
 import { COMPUTER_WORKER_ARG } from "./tools/computer/protocol";
 import { smokeTestComputerWorker } from "./tools/computer/supervisor";
 import { startComputerWorker } from "./tools/computer/worker-entry";
@@ -133,7 +137,7 @@ async function runSmokeTest(): Promise<void> {
 
 const TINY_WORKER_ARG = "__omp_worker_tiny_inference";
 const STATS_SYNC_WORKER_ARG = "__omp_worker_stats_sync";
-const TAB_WORKER_ARG = "__omp_worker_tab";
+const TAB_PROCESS_ARG = "__omp_worker_tab_process";
 const JS_EVAL_WORKER_ARG = "__omp_worker_js_eval";
 const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
 const STT_WORKER_ARG = "__omp_worker_stt";
@@ -170,11 +174,13 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 	// Bun flushes messages the parent posted before spawn once this entry's
 	// top-level evaluation completes. Install a buffering inbox synchronously
 	// before binding the selected worker's real handler so the parent's
-	// synchronous `init` survives. The dynamically imported tab/eval modules
-	// consume the same inbox after their module evaluation begins.
-	if (arg === TAB_WORKER_ARG) {
-		if (parentPort) installWorkerInbox(parentPort);
-		await import("./tools/browser/tab-worker-entry");
+	// synchronous `init` survives. The dynamically imported eval module consumes
+	// the same inbox after its module evaluation begins.
+	if (arg === TAB_PROCESS_ARG) {
+		// Keep Puppeteer and the tab runtime out of normal CLI startup; this
+		// selector is the child-process isolation boundary.
+		const { startTabProcess } = await import("./tools/browser/tab-process-entry");
+		await runIpcSubprocessWorker<BrowserWorkerInbound, BrowserWorkerOutbound>(startTabProcess);
 		return true;
 	}
 	if (arg === COMPUTER_WORKER_ARG) {
@@ -403,8 +409,8 @@ export async function runCli(argv: string[]): Promise<void> {
 	// worker host. Worker-thread re-entry already returned above at the
 	// `__omp_worker_` dispatch, and importers (`runCli` in profile-CLI tests,
 	// SDK embedding) have `import.meta.main === false` — declaring there would
-	// poison `workerHostEntry()` for the whole test process, forcing eval/stats/
-	// browser workers onto the same-realm inline fallback.
+	// poison `workerHostEntry()` for the whole test process, forcing the
+	// remaining Worker-backed runtimes onto same-realm fallbacks.
 	if (isProcessEntry) declareWorkerHostEntry();
 
 	if (resolvedArgv[0] === "--smoke-test") {
