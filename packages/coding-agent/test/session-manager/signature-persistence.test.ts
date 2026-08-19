@@ -348,4 +348,58 @@ describe("SessionManager signature persistence", () => {
 		expect(getAssistantMessage(reloaded).content).toEqual(serverToolContent);
 		await reloaded.close();
 	}, 15_000);
+	it("preserves oversized Anthropic native compaction payloads atomically across reload", async () => {
+		using tempDir = TempDir.createSync("@pi-session-anthropic-compaction-persistence-");
+		const session = SessionManager.create(tempDir.path(), tempDir.path());
+		const content = `COMPACTION_CONTENT_START_${"C".repeat(600_000)}_END`;
+		const encryptedContent = `COMPACTION_ENCRYPTED_START_${"E".repeat(600_000)}_END`;
+		const ordinaryOversized = `ORDINARY_START_${"O".repeat(600_000)}_END`;
+		const firstKeptEntryId = session.appendMessage({ role: "user", content: "before compaction", timestamp: 1 });
+		session.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "compacted" }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-opus-4-6",
+			usage: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: 2,
+		});
+		const nativePayload = {
+			provider: "anthropic",
+			model: "claude-opus-4-6",
+			content,
+			encryptedContent,
+		};
+
+		session.appendCompaction("summary", "short summary", firstKeptEntryId, 1, {
+			preserveData: {
+				anthropicNativeCompaction: nativePayload,
+				ordinaryOversized,
+			},
+			method: "remote",
+		});
+		await session.flush();
+		const sessionFile = session.getSessionFile();
+		if (!sessionFile) throw new Error("Expected persisted session file");
+		await session.close();
+
+		const reloaded = await SessionManager.open(sessionFile);
+		const compaction = reloaded.getEntries().find(entry => entry.type === "compaction");
+		if (compaction?.type !== "compaction") throw new Error("Expected compaction entry");
+		expect(compaction.preserveData?.anthropicNativeCompaction).toEqual(nativePayload);
+		const reloadedOrdinary = compaction.preserveData?.ordinaryOversized;
+		if (typeof reloadedOrdinary !== "string") throw new Error("Expected ordinary persisted string");
+		expect(reloadedOrdinary).not.toBe(ordinaryOversized);
+		expect(reloadedOrdinary.length).toBeLessThan(ordinaryOversized.length);
+		expect(reloadedOrdinary).toEndWith("[Session persistence truncated large content]");
+		await reloaded.close();
+	}, 15_000);
 });

@@ -1,3 +1,7 @@
+import {
+	ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY,
+	getPreservedAnthropicNativeCompactionData,
+} from "@oh-my-pi/pi-agent-core/compaction";
 import { isAnthropicServerToolHistoryBlock } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
 import {
 	type BlobStore,
@@ -68,7 +72,8 @@ function isNonEmptyString(value: unknown): value is string {
 /**
  * Recursively truncate large strings in an object for session persistence.
  * - Truncates oversized string fields (key-agnostic), except signed/encrypted
- *   blocks and signature keys, which persist verbatim
+ *   blocks, native Anthropic compaction payloads, and signature keys, which
+ *   persist verbatim
  * - Externalizes oversized image payloads to blob refs
  * - Updates lineCount when content is truncated
  * - Returns original object if no changes needed (structural sharing)
@@ -80,6 +85,12 @@ function isNonEmptyString(value: unknown): value is string {
  */
 function truncateForPersistence(obj: unknown, blobStore: BlobStore, key?: string): unknown {
 	if (obj === null || obj === undefined) return obj;
+	if (
+		key === ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY &&
+		getPreservedAnthropicNativeCompactionData({ [ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY]: obj })
+	) {
+		return obj;
+	}
 	if (
 		typeof obj === "object" &&
 		"type" in obj &&
