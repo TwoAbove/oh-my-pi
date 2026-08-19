@@ -1,8 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { createBrowserPrelude, persistBrowserOutputArtifact } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import * as tabSupervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 
 function makeSession(settings = Settings.isolated({ "browser.enabled": true })): ToolSession {
 	return {
@@ -15,6 +19,75 @@ function makeSession(settings = Settings.isolated({ "browser.enabled": true })):
 }
 
 describe("browser prelude", () => {
+	it("returns an artifact for direct extraction while retaining raw text for in-tab processing", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "browser-extract-"));
+		const artifactPath = path.join(tempDir, "full.txt");
+		const content = `start\n${"é".repeat(100_000)}\nEND_SENTINEL`;
+		const run = spyOn(tabSupervisor, "runInTab").mockResolvedValue({
+			displays: [],
+			returnValue: content,
+			screenshots: [],
+		});
+		const session: ToolSession = {
+			...makeSession(),
+			allocateOutputArtifact: async () => ({ id: "extracted", path: artifactPath }),
+		};
+		const context = { session, toolCallId: "browser-extract-test" };
+		const prelude = createBrowserPrelude(session);
+		try {
+			const result = await prelude.invoke(
+				{ action: "call", name: "docs", chain: [{ method: "extract", args: ["markdown"] }] },
+				context,
+			);
+			expect(result.details).toMatchObject({
+				value: {
+					artifact: "artifact://extracted",
+					characters: content.length,
+					bytes: Buffer.byteLength(content, "utf-8"),
+				},
+			});
+			expect(result.content).toEqual([]);
+			expect(await Bun.file(artifactPath).text()).toBe(content);
+			const raw = await prelude.invoke(
+				{ action: "run", name: "docs", code: "return await tab.extract();" },
+				context,
+			);
+			expect(raw.details).toMatchObject({ value: content });
+			const unavailable = makeSession();
+			await expect(
+				createBrowserPrelude(unavailable).invoke(
+					{ action: "call", name: "docs", chain: [{ method: "extract", args: ["text"] }] },
+					{ session: unavailable, toolCallId: "browser-extract-unavailable" },
+				),
+			).rejects.toThrow(/refusing to truncate output/);
+		} finally {
+			run.mockRestore();
+			await fs.rm(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	it("persists browser output byte-for-byte and refuses lossy fallback", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "browser-artifact-"));
+		const artifactPath = path.join(tempDir, "full.txt");
+		const content = `start\n${"é".repeat(100_000)}\nEND_SENTINEL`;
+		try {
+			const id = await persistBrowserOutputArtifact(
+				{
+					...makeSession(),
+					allocateOutputArtifact: async () => ({ id: "full", path: artifactPath }),
+				},
+				content,
+			);
+			expect(id).toBe("full");
+			expect(await Bun.file(artifactPath).text()).toBe(content);
+			await expect(persistBrowserOutputArtifact(makeSession(), content)).rejects.toThrow(
+				/refusing to truncate output/,
+			);
+		} finally {
+			await fs.rm(tempDir, { recursive: true, force: true });
+		}
+	});
+
 	it("tracks the live browser capability setting", () => {
 		const settings = Settings.isolated();
 		settings.set("browser.enabled", false);

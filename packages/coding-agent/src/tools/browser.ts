@@ -43,7 +43,12 @@ import { clampTimeout } from "./tool-timeouts";
 export { type AriaSnapshotOptions, buildAriaSnapshotScript, parseAriaRefSelector } from "./browser/aria/aria-snapshot";
 export { cmuxSnapshotToObservation, mapWaitUntil, resolveCmuxKind, serializeEval } from "./browser/cmux/rpc";
 export { CmuxSocketClient } from "./browser/cmux/socket-client";
-export { extractReadableFromHtml, type ReadableFormat, type ReadableResult } from "./browser/readable";
+export {
+	extractReadableFromHtml,
+	MAX_HOST_READABLE_HTML_BYTES,
+	type ReadableFormat,
+	type ReadableResult,
+} from "./browser/readable";
 export { DEFAULT_RELAY_URL, type RelayKind, resolveRelayKind } from "./browser/relay/kind";
 export type { Observation, ObservationEntry } from "./browser/tab-protocol";
 
@@ -388,6 +393,19 @@ async function runBrowser(
 	if (screenshots.length) details.screenshots = screenshots;
 
 	if (returnValue !== undefined) details.value = returnValue;
+	// Direct extraction keeps the complete document out of Eval's inline output.
+	// The inner tab API remains available for code that needs to process the text.
+	if (params.action === "call" && params.chain?.length === 1 && params.chain[0].method === "extract") {
+		if (typeof returnValue !== "string") {
+			throw new ToolError("Browser extraction returned no readable content.");
+		}
+		const artifactId = await persistBrowserOutputArtifact(session, returnValue, "browser-extract");
+		details.value = {
+			artifact: `artifact://${artifactId}`,
+			characters: returnValue.length,
+			bytes: Buffer.byteLength(returnValue, "utf-8"),
+		};
+	}
 	const content = [...displays];
 	const textOnly = content
 		.filter((part): part is { type: "text"; text: string } => part.type === "text")
@@ -398,7 +416,7 @@ async function runBrowser(
 	// text inline; the full text stays recoverable via the artifact footer
 	// when allocation succeeds.
 	const cappedText = await enforceInlineByteCap(textOnly, {
-		saveArtifact: full => saveBrowserOutputArtifact(session, full),
+		saveArtifact: full => persistBrowserOutputArtifact(session, full),
 	});
 	const nonText = content.filter(part => part.type !== "text");
 	if (cappedText.length === 0) return toolResult(details).content(nonText).done();
@@ -407,16 +425,18 @@ async function runBrowser(
 		.done();
 }
 
-/** Persist over-cap browser run output as a session artifact; mirrors the bash minimizer's save path. */
-async function saveBrowserOutputArtifact(session: ToolSession, fullText: string): Promise<string | undefined> {
-	try {
-		const alloc = await session.allocateOutputArtifact?.("browser-original");
-		if (!alloc?.path || !alloc.id) return undefined;
-		await Bun.write(alloc.path, fullText);
-		return alloc.id;
-	} catch {
-		return undefined;
+/** Persist complete browser output before returning any reduced inline representation. */
+export async function persistBrowserOutputArtifact(
+	session: ToolSession,
+	fullText: string,
+	toolType = "browser-original",
+): Promise<string> {
+	const alloc = await session.allocateOutputArtifact?.(toolType);
+	if (!alloc?.path || !alloc.id) {
+		throw new ToolError("Browser artifact storage is unavailable; refusing to truncate output.");
 	}
+	await Bun.write(alloc.path, fullText);
+	return alloc.id;
 }
 
 function describeBrowser(handle: BrowserHandle): string {

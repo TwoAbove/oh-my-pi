@@ -130,3 +130,11 @@ Each named tab has one worker and permits one active run. A timed-out or aborted
 - Attached target missing: inspect available pages and use a precise `app.target`.
 
 `tab.run` and direct helpers execute against live browser state. Verify the actual page after every UI-changing action.
+
+### Lossless readable extraction
+
+Direct `await tab.extract("markdown")` (or `"text"`) saves the complete Defuddled document as a `browser-extract` session artifact and returns `{ artifact, characters, bytes }`, where `artifact` is an `artifact://` URI. Read selected ranges from that URI instead of returning the document inline. Artifact allocation and writes must succeed; extraction and over-cap display output fail rather than silently losing content when storage is unavailable.
+
+The inner `tab.extract()` inside `tab.run` still returns raw text for custom processing. Do not return the whole document from `run`; use the direct artifact-producing helper.
+
+Puppeteer tabs retain the fork's dedicated child-process isolation, acquisition leases, and whole-open deadlines. Shared headed/headless Chromium is broker-owned; attached and relay pages are released without closing them, and spawned processes remain alive unless explicitly killed. Raw request interception is cleaned up after each run, with worker recovery on cleanup failure.
