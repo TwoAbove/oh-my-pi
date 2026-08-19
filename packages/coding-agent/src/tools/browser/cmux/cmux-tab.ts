@@ -21,7 +21,7 @@ import { ToolAbortError, throwIfAborted } from "../../tool-errors";
 import { ToolError } from "@oh-my-pi/pi-tui/tools/tool-errors";
 import { type AriaSnapshotOptions, assertSelectorString, buildAriaSnapshotScript } from "../aria/aria-snapshot";
 import { DEFAULT_VIEWPORT } from "../launch";
-import { extractReadableFromHtml, type ReadableFormat } from "../readable";
+import { extractReadableFromHtml, MAX_HOST_READABLE_HTML_BYTES, type ReadableFormat } from "../readable";
 import { cloneSafe, RunOutput } from "../run-output";
 import type { Observation, ReadyInfo, RunResultOk, ScreenshotResult, SessionSnapshot } from "../tab-protocol";
 import {
@@ -538,7 +538,7 @@ export class CmuxTab {
 			(typeof result.url === "string" && result.url.length > 0 ? result.url : undefined) ??
 			(typeof result.page?.url === "string" && result.page.url.length > 0 ? result.page.url : undefined) ??
 			this.#lastUrl;
-		const readable = await extractReadableFromHtml(html, url, format);
+		const readable = await extractReadableFromHtml(html, url, format, MAX_HOST_READABLE_HTML_BYTES);
 		if (!readable) {
 			throw new ToolError(`tab.extract(${JSON.stringify(format)}) found no readable content on ${url}`);
 		}

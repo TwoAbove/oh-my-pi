@@ -1,6 +1,8 @@
 Drive real Chromium tabs from JavaScript or Python Eval with the global `browser` object.
 
 <instruction>
+- `await tab.extract("markdown" | "text")` saves the complete readable document and returns `{ artifact, characters, bytes }`. Read the `artifact://` URI by range; extraction fails rather than losing content if storage is unavailable. The inner `tab.extract()` inside `tab.run` returns raw text for custom processing; NEVER return the whole document from `run`.
+- With no explicit `app`, configured relay, CDP, and cmux modes precede headless Chromium and may attach to personal browser contexts.
 - Static content? Use `read`. Use `browser` for JavaScript execution, authenticated sessions, and interactive actions.
 - JavaScript: `await browser.open(options)` returns a `BrowserTab`; `browser.tab(name)` returns an existing handle; `await browser.close(options)` releases tabs.
 - Python: `await browser.open(name=…, url=…)`, synchronous `browser.tab(name)`, and `await browser.close(name=…)`. Python methods accept keyword arguments.

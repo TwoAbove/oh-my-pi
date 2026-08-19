@@ -238,8 +238,6 @@ interface BrowserTabHelpers {
 	ariaSnapshot(selector?: string, options?: BrowserAriaSnapshotOptions): Promise<string>;
 	/** Capture the page or one matching element and return the saved path. */
 	screenshot(options?: BrowserScreenshotOptions): Promise<string>;
-	/** Extract readable page content. */
-	extract(format?: "text" | "markdown"): Promise<string>;
 	/** Click the element matching `selector`. */
 	click(selector: string): Promise<void>;
 	/** Type text into the element matching `selector`. */
@@ -299,6 +297,8 @@ interface BrowserElement {
 
 /** Full tab helper available inside the isolated `tab.run` realm. */
 interface BrowserTabRealm extends BrowserTabHelpers {
+	/** Extract readable page content for in-tab processing. */
+	extract(format?: "text" | "markdown"): Promise<string>;
 	/** Managed-tab name. */
 	readonly name: string;
 	/** Raw Puppeteer page object. */
@@ -340,6 +340,8 @@ interface BrowserRunScope {
 
 /** A named browser tab handle returned by `browser.open` or `browser.tab`. */
 interface BrowserTab extends BrowserTabHelpers {
+	/** Save complete readable content to a session artifact; fail if persistence is unavailable. */
+	extract(format?: "text" | "markdown"): Promise<{ artifact: string; characters: number; bytes: number }>;
 	/** Immutable managed-tab name. */
 	readonly name: string;
 	/** Return the current page URL. */

@@ -1,4 +1,4 @@
-/** `browser` — drive a Chromium tab: open/close named tabs, run puppeteer scripts. */
+/** `browser` — drive Chromium tabs, extract readable pages, and run puppeteer scripts. */
 import type { ReactNode } from "react";
 import { Badge, CodeBlock, ResultImages, ResultText, type Tone } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
@@ -36,6 +36,8 @@ function actionTone(action: string): Tone | undefined {
 	switch (action) {
 		case "open":
 			return "ok";
+		case "extract":
+			return "accent";
 		case "run":
 			return "accent";
 		case "close":
