@@ -824,6 +824,18 @@ function pickResponsesOnly(compat: ResolvedOpenAIResponsesCompat): ResponsesOnly
 	} satisfies ResponsesOnlyCompat;
 }
 
+const ANTHROPIC_NATIVE_COMPACTION_MODEL_IDS: Record<string, true> = {
+	"claude-fable-5": true,
+	"claude-mythos-5": true,
+	"claude-mythos-preview": true,
+	"claude-opus-5": true,
+	"claude-opus-4-8": true,
+	"claude-opus-4-7": true,
+	"claude-opus-4-6": true,
+	"claude-sonnet-5": true,
+	"claude-sonnet-4-6": true,
+};
+
 function resolveAnthropicPolicy(
 	spec: ModelSpec<"anthropic-messages">,
 	facts: IdentityFacts,
@@ -846,6 +858,7 @@ function resolveAnthropicPolicy(
 		allowAnthropicHeaderOverrides: false,
 		supportsEagerToolInputStreaming: official,
 		supportsLongCacheRetention: official,
+		supportsNativeCompaction: ANTHROPIC_NATIVE_COMPACTION_MODEL_IDS[spec.id] === true,
 		supportsMidConversationSystem: official && !facts.family("sonnet") && facts.anthropicAdaptiveGenAtLeast("4.8"),
 		supportsTurnScopedSystem: false,
 		supportsMidConversationToolChanges: false,
