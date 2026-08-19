@@ -631,6 +631,11 @@ export interface SimpleStreamOptions extends Omit<StreamOptions, "apiKey"> {
 	 * Useful when the UI hides thinking blocks anyway and the summary is wasted bandwidth.
 	 */
 	hideThinkingSummary?: boolean;
+	/**
+	 * Request Anthropic's provider-native context compaction when the input
+	 * reaches the configured token threshold.
+	 */
+	anthropicCompaction?: { triggerTokens: number; instructions?: string };
 	/** OpenAI Responses/Codex `text.verbosity` response detail level. */
 	textVerbosity?: "low" | "medium" | "high";
 	/** Custom token budgets for thinking levels (token-based providers only) */
@@ -877,7 +882,18 @@ export interface AnthropicMessagePayload {
 	toolChanges?: Array<{ type: "tool_addition" | "tool_removal"; name: string }>;
 }
 
-export type ProviderPayload = OpenAIResponsesHistoryPayload | AnthropicMessagePayload;
+export interface AnthropicCompactionHistoryPayload {
+	type: "anthropicCompactionHistory";
+	provider: string;
+	model: string;
+	content: string;
+	encryptedContent: string | null;
+}
+
+export type ProviderPayload =
+	| OpenAIResponsesHistoryPayload
+	| AnthropicMessagePayload
+	| AnthropicCompactionHistoryPayload;
 
 /** Provider-reported rewrite applied to request content before inference. */
 export interface ProviderInputTransformation {

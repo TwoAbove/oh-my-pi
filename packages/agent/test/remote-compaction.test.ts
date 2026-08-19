@@ -8,7 +8,9 @@ import {
 	NativeCompactionError,
 	prepareCompaction,
 	type SessionEntry,
+	shouldUseProviderNativeCompaction,
 } from "@oh-my-pi/pi-agent-core/compaction";
+import { shouldUseAnthropicNativeCompaction } from "@oh-my-pi/pi-agent-core/compaction/anthropic";
 import {
 	buildCompactionV2Request,
 	buildOpenAiNativeHistory,
@@ -27,9 +29,11 @@ import { getOpenAICodexTransportDetails } from "@oh-my-pi/pi-ai/providers/openai
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
+	Context,
 	FetchImpl,
 	Model,
 	ProviderSessionState,
+	SimpleStreamOptions,
 	ToolResultMessage,
 } from "@oh-my-pi/pi-ai/types";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
@@ -74,6 +78,22 @@ function makeOpenAiModel(overrides: Partial<ModelSpec<"openai-responses">> = {})
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 400000,
 		maxTokens: 128000,
+		...overrides,
+	});
+}
+
+function makeAnthropicModel(overrides: Partial<ModelSpec<"anthropic-messages">> = {}): Model<"anthropic-messages"> {
+	return buildModel({
+		id: "claude-sonnet-4-6",
+		name: "Claude Sonnet 4.6",
+		api: "anthropic-messages",
+		provider: "anthropic",
+		baseUrl: "https://api.anthropic.com",
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 200_000,
+		maxTokens: 64_000,
 		...overrides,
 	});
 }
@@ -1882,6 +1902,396 @@ describe("compact() remote compaction failure handling", () => {
 			settings: { ...DEFAULT_COMPACTION_SETTINGS, remoteStreamingV2Enabled: false },
 		};
 	}
+
+	function makeNativeEligiblePreparation(): CompactionPreparation {
+		const preparation = makePreparation();
+		preparation.messagesToSummarize = [{ role: "user", content: "x ".repeat(100_000), timestamp: 1 }];
+		return preparation;
+	}
+	test("gates Anthropic native compaction by capability, effective endpoint, and active model without changing OpenAI", () => {
+		const anthropic = makeAnthropicModel();
+		const differentAnthropicModel = makeAnthropicModel({ id: "claude-opus-5", name: "Claude Opus 5" });
+		const aliasedAnthropic = makeAnthropicModel({
+			provider: "anthropic-alias",
+			compat: { supportsNativeCompaction: true },
+		});
+		expect(shouldUseAnthropicNativeCompaction(anthropic)).toBe(true);
+		expect(shouldUseProviderNativeCompaction(anthropic, DEFAULT_COMPACTION_SETTINGS)).toBe(true);
+		expect(shouldUseAnthropicNativeCompaction(aliasedAnthropic)).toBe(true);
+		expect(
+			shouldUseAnthropicNativeCompaction(makeAnthropicModel({ compat: { supportsContextManagement: false } })),
+		).toBe(false);
+		expect(shouldUseAnthropicNativeCompaction(makeAnthropicModel({ id: "claude-sonnet-4-5" }))).toBe(false);
+		expect(
+			shouldUseAnthropicNativeCompaction(
+				makeAnthropicModel({
+					id: "claude-sonnet-4-5",
+					compat: { supportsNativeCompaction: true },
+				}),
+			),
+		).toBe(true);
+		expect(
+			shouldUseAnthropicNativeCompaction(
+				makeAnthropicModel({
+					provider: "anthropic-alias",
+					baseUrl: "https://anthropic-proxy.example",
+					compat: { supportsNativeCompaction: true },
+				}),
+			),
+		).toBe(false);
+		expect(shouldUseAnthropicNativeCompaction(anthropic, differentAnthropicModel)).toBe(false);
+		expect(shouldUseAnthropicNativeCompaction(aliasedAnthropic, anthropic)).toBe(false);
+		expect(
+			shouldUseAnthropicNativeCompaction(
+				anthropic,
+				makeAnthropicModel({ baseUrl: "https://active-anthropic-proxy.example" }),
+			),
+		).toBe(false);
+		expect(shouldUseProviderNativeCompaction(anthropic, DEFAULT_COMPACTION_SETTINGS, differentAnthropicModel)).toBe(
+			false,
+		);
+
+		const previousBaseUrl = Bun.env.ANTHROPIC_BASE_URL;
+		try {
+			Bun.env.ANTHROPIC_BASE_URL = "https://anthropic-gateway.example";
+			expect(shouldUseAnthropicNativeCompaction(anthropic)).toBe(false);
+		} finally {
+			if (previousBaseUrl === undefined) delete Bun.env.ANTHROPIC_BASE_URL;
+			else Bun.env.ANTHROPIC_BASE_URL = previousBaseUrl;
+		}
+
+		expect(shouldUseProviderNativeCompaction(makeOpenAiModel(), DEFAULT_COMPACTION_SETTINGS)).toBe(true);
+		expect(
+			shouldUseProviderNativeCompaction(anthropic, {
+				...DEFAULT_COMPACTION_SETTINGS,
+				remoteEnabled: false,
+			}),
+		).toBe(false);
+	});
+
+	test("uses fixed Anthropic compaction on a tiny input with prior boundaries but without the retained tail", async () => {
+		const preparation = makePreparation();
+		preparation.turnPrefixMessages = [{ role: "user", content: "split turn prefix", timestamp: 1.5 }];
+		preparation.isSplitTurn = true;
+		preparation.previousPreserveData = {
+			otherState: "keep-me",
+			openaiRemoteCompaction: {
+				provider: "openai",
+				replacementHistory: [{ type: "compaction", encrypted_content: "stale" }],
+				compactionItem: { type: "compaction", encrypted_content: "stale" },
+			},
+			snapcompact: {
+				frames: [],
+				totalChars: 35,
+				truncatedChars: 0,
+				text: "SNAPCOMPACT ARCHIVE MUST MIGRATE",
+			},
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "previous compacted history",
+				encryptedContent: "previous-encrypted",
+			},
+		};
+		const contexts: Context[] = [];
+		const tinyModel = makeAnthropicModel({ contextWindow: 256, maxTokens: 128 });
+		const streamOptions: SimpleStreamOptions[] = [];
+		const result = await compact(preparation, tinyModel, "test-key", undefined, undefined, {
+			completeImpl: async (_model, context, options) => {
+				contexts.push(context);
+				streamOptions.push(options);
+				return {
+					...localSummaryMessage(""),
+					api: "anthropic-messages",
+					provider: "anthropic",
+					model: "claude-sonnet-4-6",
+					content: [],
+					providerPayload: {
+						type: "anthropicCompactionHistory",
+						provider: "anthropic",
+						model: "claude-sonnet-4-6",
+						content: "new compacted history",
+						encryptedContent: "new-encrypted",
+					},
+				};
+			},
+		});
+
+		expect(contexts).toHaveLength(1);
+		expect(streamOptions).toHaveLength(1);
+		expect(streamOptions[0]?.anthropicCompaction).toEqual({ triggerTokens: 50_000 });
+		expect(contexts[0]?.messages[0]).toMatchObject({
+			providerPayload: {
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "previous compacted history",
+				encryptedContent: "previous-encrypted",
+			},
+		});
+		expect(JSON.stringify(contexts[0]?.messages)).toContain("SNAPCOMPACT ARCHIVE MUST MIGRATE");
+		expect(JSON.stringify(contexts[0]?.messages)).toContain("long history");
+		expect(JSON.stringify(contexts[0]?.messages)).toContain("split turn prefix");
+		expect(JSON.stringify(contexts[0]?.messages)).not.toContain("recent");
+		expect(result.shortSummary).toBe("Remote compaction");
+		expect(result.preserveData).toEqual({
+			otherState: "keep-me",
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "new compacted history",
+				encryptedContent: "new-encrypted",
+			},
+		});
+	});
+	test("falls back locally when the whole prompt is above 50k but the Anthropic input is below 50k", async () => {
+		const preparation = makePreparation();
+		preparation.tokensBefore = 75_000;
+		const streamOptions: SimpleStreamOptions[] = [];
+		let completionCalls = 0;
+
+		const result = await compact(preparation, makeAnthropicModel(), "test-key", undefined, undefined, {
+			completeImpl: async (_model, _context, options) => {
+				streamOptions.push(options);
+				completionCalls++;
+				return localSummaryMessage(completionCalls === 1 ? "local summary" : "local short summary");
+			},
+		});
+
+		expect(streamOptions).toHaveLength(2);
+		expect(streamOptions.every(options => options.anthropicCompaction === undefined)).toBe(true);
+		expect(result.summary).toContain("local summary");
+		expect(result.shortSummary).toBe("local short summary");
+	});
+	test("keeps the active system contract out of Anthropic compaction instructions", async () => {
+		const preparation = makeNativeEligiblePreparation();
+		const received: Array<SimpleStreamOptions["anthropicCompaction"]> = [];
+		const completeImpl = async (_model: Model, _context: Context, options: SimpleStreamOptions) => {
+			received.push(options.anthropicCompaction);
+			return {
+				...localSummaryMessage(""),
+				api: "anthropic-messages" as const,
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: [],
+				providerPayload: {
+					type: "anthropicCompactionHistory" as const,
+					provider: "anthropic",
+					model: "claude-sonnet-4-6",
+					content: "compacted history",
+					encryptedContent: null,
+				},
+			};
+		};
+
+		await compact(preparation, makeAnthropicModel(), "test-key", undefined, undefined, {
+			remoteInstructions: "preserve the active system contract",
+			completeImpl,
+		});
+		await compact(preparation, makeAnthropicModel(), "test-key", "focus on decisions", undefined, {
+			remoteInstructions: "preserve the active system contract",
+			completeImpl,
+		});
+
+		expect(received[0]).toEqual({ triggerTokens: 50_000 });
+		expect(received[1]?.instructions).toContain("You MUST summarize the conversation");
+		expect(received[1]?.instructions).toContain("Additional focus: focus on decisions");
+		expect(received[1]?.instructions).not.toContain("preserve the active system contract");
+	});
+
+	test("rejects missing, legacy, or empty Anthropic compaction boundaries without local completion", async () => {
+		const invalidPayloads = [
+			undefined,
+			null,
+			{
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				content: "legacy boundary without model identity",
+				encryptedContent: null,
+			},
+			{
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "",
+				encryptedContent: null,
+			},
+		] as const;
+		const preparation = makePreparation();
+		preparation.previousPreserveData = {
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "opaque compacted history",
+				encryptedContent: null,
+			},
+		};
+
+		for (const providerPayload of invalidPayloads) {
+			let calls = 0;
+			const error = await compact(preparation, makeAnthropicModel(), "test-key", undefined, undefined, {
+				completeImpl: async () => {
+					calls++;
+					return {
+						...localSummaryMessage(""),
+						api: "anthropic-messages",
+						provider: "anthropic",
+						model: "claude-sonnet-4-6",
+						content: [],
+						providerPayload,
+					} as unknown as AssistantMessage;
+				},
+			}).catch(cause => cause);
+			expect(calls).toBe(1);
+			expect(error).toBeInstanceOf(NativeCompactionError);
+		}
+	});
+
+	test("refuses configured fallback after an accepted Anthropic boundary fails", async () => {
+		const preparation = makePreparation();
+		preparation.tokensBefore = 49_999;
+		preparation.settings = {
+			...preparation.settings,
+			remoteEndpoint: "https://configured-fallback.example/compact",
+		};
+		preparation.previousPreserveData = {
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "opaque compacted history",
+				encryptedContent: null,
+			},
+		};
+		let completionCalls = 0;
+		let fallbackCalls = 0;
+
+		await expect(
+			compact(preparation, makeAnthropicModel(), "test-key", undefined, undefined, {
+				completeImpl: async () => {
+					completionCalls++;
+					return {
+						...localSummaryMessage("must not become a local fallback"),
+						api: "anthropic-messages",
+						provider: "anthropic",
+						model: "claude-sonnet-4-6",
+						content: [],
+					};
+				},
+				fetch: async () => {
+					fallbackCalls++;
+					return Response.json({ summary: "lossful configured fallback" });
+				},
+			}),
+		).rejects.toBeInstanceOf(NativeCompactionError);
+		expect(completionCalls).toBe(1);
+		expect(fallbackCalls).toBe(0);
+	});
+
+	test("refuses a nonmatching compaction candidate before consuming an accepted Anthropic boundary", async () => {
+		const preparation = makePreparation();
+		preparation.previousPreserveData = {
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				content: "opaque compacted history",
+				encryptedContent: null,
+			},
+		};
+		const activeModel = makeAnthropicModel();
+		let completionCalls = 0;
+
+		await expect(
+			compact(
+				preparation,
+				makeAnthropicModel({ id: "claude-opus-5", name: "Claude Opus 5" }),
+				"test-key",
+				undefined,
+				undefined,
+				{
+					activeModel,
+					completeImpl: async () => {
+						completionCalls++;
+						return localSummaryMessage("must not run");
+					},
+				},
+			),
+		).rejects.toBeInstanceOf(NativeCompactionError);
+		expect(completionCalls).toBe(0);
+	});
+
+	test("re-expands Anthropic originals when replay is disabled, model-boundary changes, or identity is legacy", () => {
+		const ts = (n: number) => new Date(n).toISOString();
+		const entries: SessionEntry[] = [
+			{
+				type: "message",
+				id: "m1",
+				parentId: null,
+				timestamp: ts(1),
+				message: { role: "user", content: "ORIGINAL ANTHROPIC HISTORY", timestamp: 1 },
+			},
+			{
+				type: "compaction",
+				id: "c1",
+				parentId: "m1",
+				timestamp: ts(2),
+				summary: "Remote compaction preserved provider-native history for this session.",
+				firstKeptEntryId: "m1",
+				tokensBefore: 100_000,
+				preserveData: {
+					anthropicNativeCompaction: {
+						provider: "anthropic",
+						model: "claude-sonnet-4-6",
+						content: "opaque compacted history",
+						encryptedContent: null,
+					},
+				},
+			},
+			{
+				type: "message",
+				id: "m2",
+				parentId: "c1",
+				timestamp: ts(3),
+				message: { role: "user", content: "second turn", timestamp: 3 },
+			},
+			{
+				type: "message",
+				id: "m3",
+				parentId: "m2",
+				timestamp: ts(4),
+				message: { role: "user", content: "third turn", timestamp: 4 },
+			},
+		];
+		const legacyEntries = structuredClone(entries);
+		const legacyCompaction = legacyEntries[1];
+		if (legacyCompaction?.type !== "compaction") throw new Error("Expected compaction fixture");
+		const legacyPayload = legacyCompaction.preserveData?.anthropicNativeCompaction;
+		if (!legacyPayload || typeof legacyPayload !== "object") throw new Error("Expected Anthropic preserve fixture");
+		delete (legacyPayload as Record<string, unknown>).model;
+		const settings = { ...DEFAULT_COMPACTION_SETTINGS, keepRecentTokens: 1 };
+		const sameModel = JSON.stringify(
+			prepareCompaction(entries, settings, makeAnthropicModel())?.messagesToSummarize ?? [],
+		);
+		const remoteDisabled = JSON.stringify(
+			prepareCompaction(entries, { ...settings, remoteEnabled: false }, makeAnthropicModel())?.messagesToSummarize ??
+				[],
+		);
+		const providerChanged = JSON.stringify(
+			prepareCompaction(entries, settings, makeOpenAiModel())?.messagesToSummarize ?? [],
+		);
+		const modelChanged = JSON.stringify(
+			prepareCompaction(entries, settings, makeAnthropicModel({ id: "claude-opus-5", name: "Claude Opus 5" }))
+				?.messagesToSummarize ?? [],
+		);
+		const legacyIdentity = JSON.stringify(
+			prepareCompaction(legacyEntries, settings, makeAnthropicModel())?.messagesToSummarize ?? [],
+		);
+
+		expect(sameModel).not.toContain("ORIGINAL ANTHROPIC HISTORY");
+		expect(remoteDisabled).toContain("ORIGINAL ANTHROPIC HISTORY");
+		expect(providerChanged).toContain("ORIGINAL ANTHROPIC HISTORY");
+		expect(modelChanged).toContain("ORIGINAL ANTHROPIC HISTORY");
+		expect(legacyIdentity).toContain("ORIGINAL ANTHROPIC HISTORY");
+	});
 
 	test("streams V2 compaction before V1 when both settings and model opt in", async () => {
 		const completeSpy = vi.spyOn(ai, "completeSimple").mockResolvedValue(localSummaryMessage("local summary"));

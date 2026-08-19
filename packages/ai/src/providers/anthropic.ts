@@ -21,6 +21,7 @@ import { renderDemotedThinking } from "../dialect/demotion";
 import * as AIError from "../error";
 import { getEnvApiKey, OUTPUT_FALLBACK_BUFFER } from "../stream";
 import type {
+	AnthropicCompactionHistoryPayload,
 	AnthropicFallbackContent,
 	AnthropicMessagePayload,
 	AnthropicServerToolContent,
@@ -33,6 +34,7 @@ import type {
 	Message,
 	Model,
 	ProviderInputTransformation,
+	ProviderPayload,
 	ProviderSessionState,
 	RawSseEvent,
 	RedactedThinkingContent,
@@ -151,13 +153,17 @@ export function buildBetaHeader(baseBetas: readonly string[], extraBetas: readon
  * attach a required beta to injected SDK clients that bypass the client-level
  * beta construction.
  */
-function mergeAnthropicBetaHeader(callerHeaders: Record<string, string>, beta: string): Record<string, string> {
+function mergeAnthropicBetaHeader(
+	callerHeaders: Record<string, string>,
+	betas: string | readonly string[],
+): Record<string, string> {
+	const required = typeof betas === "string" ? [betas] : betas;
 	for (const key in callerHeaders) {
 		if (key.toLowerCase() === "anthropic-beta") {
-			return { [key]: buildBetaHeader(normalizeExtraBetas(callerHeaders[key]), [beta]) };
+			return { [key]: buildBetaHeader(normalizeExtraBetas(callerHeaders[key]), required) };
 		}
 	}
-	return { "anthropic-beta": beta };
+	return { "anthropic-beta": buildBetaHeader([], required) };
 }
 const oauthAuthBeta = "oauth-2025-04-20";
 const midConversationSystemBeta = "mid-conversation-system-2026-04-07";
@@ -165,6 +171,9 @@ const midConversationSystemClearAtBeta = "mid-conversation-system-clear-at-2026-
 const midConversationToolChangesBeta = "mid-conversation-tool-changes-2026-07-01";
 const midConversationOutputConfigBeta = "mid-conversation-output-config-2026-07-01";
 const contextManagementBeta = "context-management-2025-06-27";
+const compactionBeta = "compact-2026-01-12";
+// Anthropic's legal minimum keeps replay available without model metadata.
+const unknownContextCompactionTriggerTokens = 50_000;
 const structuredOutputsBeta = "structured-outputs-2025-12-15";
 const thinkingTokenCountBeta = "thinking-token-count-2026-05-13";
 const fallbackCreditBeta = "fallback-credit-2026-06-01";
@@ -1187,6 +1196,8 @@ export interface AnthropicOptions extends StreamOptions {
 	 * API accepts it.
 	 */
 	thinkingDisplay?: AnthropicThinkingDisplay;
+	/** Anthropic provider-native context compaction request. */
+	anthropicCompaction?: SimpleStreamOptions["anthropicCompaction"];
 	interleavedThinking?: boolean;
 	toolChoice?: "auto" | "any" | "none" | { type: "tool"; name: string };
 	betas?: string[] | string;
@@ -1283,7 +1294,7 @@ function foundryTlsOptionsCacheKey(): string {
 	]);
 }
 
-function resolveAnthropicBaseUrl(model: Model<"anthropic-messages">, apiKey?: string): string | undefined {
+export function resolveAnthropicBaseUrl(model: Model<"anthropic-messages">, apiKey?: string): string | undefined {
 	if (model.provider === "github-copilot") {
 		return normalizeAnthropicBaseUrl(resolveGitHubCopilotBaseUrl(model.baseUrl, apiKey) ?? model.baseUrl);
 	}
@@ -1760,6 +1771,20 @@ function parseAnthropicWireUsage(value: unknown): AnthropicWireUsage | undefined
 	};
 }
 
+function isAnthropicCompactionHistoryPayload(
+	payload: ProviderPayload | undefined,
+	provider: string,
+	model: string,
+): payload is AnthropicCompactionHistoryPayload {
+	return (
+		payload?.type === "anthropicCompactionHistory" &&
+		payload.provider === provider &&
+		payload.model === model &&
+		typeof payload.content === "string" &&
+		payload.content.trim().length > 0
+	);
+}
+
 function parseAnthropicFallbackWireBlock(value: unknown): AnthropicFallbackContent | undefined {
 	if (!isRecord(value) || value.type !== "fallback") return undefined;
 	const from = isRecord(value.from) && typeof value.from.model === "string" ? value.from.model : undefined;
@@ -2017,6 +2042,15 @@ const streamAnthropicOnce = (
 			}
 			const apiKey = options?.apiKey ?? getEnvApiKey(model.provider) ?? "";
 			const baseUrl = resolveAnthropicBaseUrl(model, apiKey) ?? "https://api.anthropic.com";
+			const officialAnthropicEndpoint = isOfficialAnthropicApiUrl(baseUrl);
+			const hasNativeCompactionReplay =
+				officialAnthropicEndpoint &&
+				context.messages.some(
+					message =>
+						message.role !== "toolResult" &&
+						isAnthropicCompactionHistoryPayload(message.providerPayload, model.provider, model.id),
+				);
+			const needsAnthropicCompactionBeta = options?.anthropicCompaction !== undefined || hasNativeCompactionReplay;
 			const supportsEagerToolInputStreaming = resolveEagerToolInputStreamingSupport(model, baseUrl);
 			const providerSessionState = getAnthropicProviderSessionState(
 				options?.providerSessionState,
@@ -2062,6 +2096,9 @@ const streamAnthropicOnce = (
 				isOAuthToken = false;
 			} else {
 				const extraBetas = normalizeExtraBetas(options?.betas);
+				if (needsAnthropicCompactionBeta && !extraBetas.includes(compactionBeta)) {
+					extraBetas.push(compactionBeta);
+				}
 				const wantsAnthropicPriority = model.provider === "anthropic" && options?.serviceTier === "priority";
 				// Skip the fast-mode beta when this session already learned the
 				// endpoint+model rejects fast mode; `speed` is dropped from the params
@@ -2176,6 +2213,7 @@ const streamAnthropicOnce = (
 					droppedThinkingBlocks: providerSessionState?.prefixDroppedThinkingBlocks,
 					providerSessionState,
 					fallbacks,
+					anthropicCompactionReplayEnabled: hasNativeCompactionReplay,
 				});
 				if (disableStrictTools) {
 					dropAnthropicStrictTools(nextParams);
@@ -2275,6 +2313,11 @@ const streamAnthropicOnce = (
 				| (AnthropicServerToolContent & { [kStreamingPartialJson]?: string })
 				| (ToolCall & { [kStreamingPartialJson]: string; [kStreamingLastParseLen]?: number })
 			) & { [kStreamingBlockIndex]: number };
+			type CompactionBlockState = {
+				content: string;
+				encryptedContent: string | null;
+				complete: boolean;
+			};
 			const blocks = output.content as Block[];
 			const finalizeStreamBlock = (block: Block, contentIndex: number): void => {
 				if (block.type === "text") {
@@ -2354,21 +2397,20 @@ const streamAnthropicOnce = (
 				// Injected SDK clients bypass client-level beta construction. Attach
 				// every beta required by fields this request actually carries. Vertex
 				// rawPredict is excluded because its betas live in `anthropic_beta`.
-				let injectedClientBetaHeaders: Record<string, string> | undefined;
+				const injectedClientBetas: string[] = [];
 				if (options?.client !== undefined && !isVertexRawPredictUrl(baseUrl)) {
-					for (const beta of controlBetas) {
-						injectedClientBetaHeaders = mergeAnthropicBetaHeader(
-							injectedClientBetaHeaders ?? mergedCallerHeaders,
-							beta,
-						);
-					}
+					injectedClientBetas.push(...controlBetas);
 					if ((params.output_config as AnthropicOutputConfig | undefined)?.effort !== undefined) {
-						injectedClientBetaHeaders = mergeAnthropicBetaHeader(
-							injectedClientBetaHeaders ?? mergedCallerHeaders,
-							effortBeta,
-						);
+						injectedClientBetas.push(effortBeta);
+					}
+					if (needsAnthropicCompactionBeta) {
+						injectedClientBetas.push(compactionBeta);
 					}
 				}
+				const injectedClientBetaHeaders =
+					injectedClientBetas.length > 0
+						? mergeAnthropicBetaHeader(mergedCallerHeaders, injectedClientBetas)
+						: undefined;
 				const perRequestHeaders =
 					umansGatewayWebSearchHeader || injectedClientBetaHeaders
 						? { ...umansGatewayWebSearchHeader, ...injectedClientBetaHeaders }
@@ -2421,6 +2463,8 @@ const streamAnthropicOnce = (
 					// content cannot duplicate (see content_block_start guard).
 					let sawSplicedEnvelope = false;
 					const closedBlockIndexes = new Set<number>();
+					const compactionBlocks: CompactionBlockState[] = [];
+					let sawCompactionStop = false;
 					const openBlocks = new Map<
 						number,
 						{
@@ -2432,6 +2476,7 @@ const streamAnthropicOnce = (
 								| "fallback"
 								| "anthropicServerTool"
 								| "toolCall"
+								| "compaction"
 								| "ignored";
 						}
 					>();
@@ -2551,6 +2596,24 @@ const streamAnthropicOnce = (
 								continue;
 							}
 							if (!firstTokenTime) firstTokenTime = performance.now();
+							if (event.content_block.type === "compaction") {
+								if (!needsAnthropicCompactionBeta) {
+									openBlocks.set(event.index, { contentIndex: -1, kind: "ignored" });
+									continue;
+								}
+								streamedReplayUnsafeContent = true;
+								const contentIndex = compactionBlocks.length;
+								compactionBlocks.push({
+									content: typeof event.content_block.content === "string" ? event.content_block.content : "",
+									encryptedContent:
+										typeof event.content_block.encrypted_content === "string"
+											? event.content_block.encrypted_content
+											: null,
+									complete: false,
+								});
+								openBlocks.set(event.index, { contentIndex, kind: "compaction" });
+								continue;
+							}
 							if (event.content_block.type === "fallback") {
 								// Fallback boundary is only meaningful when the request
 								// opted into the beta chain — silently drop otherwise so
@@ -2690,6 +2753,19 @@ const streamAnthropicOnce = (
 								reportAnthropicEnvelopeAnomaly("content_block_delta missing delta payload");
 								continue;
 							}
+							if (event.delta.type === "compaction_delta") {
+								if (openBlock.kind !== "compaction") {
+									reportAnthropicEnvelopeAnomaly(`received compaction_delta for ${openBlock.kind} block`);
+									continue;
+								}
+								const compaction = compactionBlocks[openBlock.contentIndex];
+								if (typeof event.delta.content === "string") compaction.content += event.delta.content;
+								if (typeof event.delta.encrypted_content === "string") {
+									compaction.encryptedContent =
+										(compaction.encryptedContent ?? "") + event.delta.encrypted_content;
+								}
+								continue;
+							}
 							const block = blocks[openBlock.contentIndex];
 							if (event.delta.type === "text_delta") {
 								if (openBlock.kind !== "text" || block?.type !== "text") {
@@ -2770,6 +2846,12 @@ const streamAnthropicOnce = (
 								openBlocks.delete(event.index);
 								continue;
 							}
+							if (openBlock.kind === "compaction") {
+								compactionBlocks[openBlock.contentIndex].complete = true;
+								openBlocks.delete(event.index);
+								closedBlockIndexes.add(event.index);
+								continue;
+							}
 							const block = blocks[openBlock.contentIndex];
 							if (!block || block.type !== openBlock.kind) {
 								reportAnthropicEnvelopeAnomaly(`content_block_stop kind mismatch for index ${event.index}`);
@@ -2796,6 +2878,10 @@ const streamAnthropicOnce = (
 								true,
 							);
 							const rawStopReason = delta?.stop_reason;
+							if (rawStopReason === "compaction") {
+								sawCompactionStop = true;
+								output.stopDetails = { type: "compaction" };
+							}
 							if (rawStopReason) {
 								output.stopReason = mapStopReason(rawStopReason);
 								sawTerminalEnvelope = true;
@@ -2888,11 +2974,37 @@ const streamAnthropicOnce = (
 							reportAnthropicEnvelopeAnomaly(
 								`stream ended with an unterminated ${openBlock.kind} block at index ${openIndex}`,
 							);
-							if (openBlock.kind === "ignored" || openBlock.contentIndex < 0) continue;
+							if (
+								openBlock.kind === "ignored" ||
+								openBlock.kind === "compaction" ||
+								openBlock.contentIndex < 0
+							) {
+								continue;
+							}
 							const danglingBlock = blocks[openBlock.contentIndex];
 							if (danglingBlock) finalizeStreamBlock(danglingBlock, openBlock.contentIndex);
 						}
 						openBlocks.clear();
+					}
+					if (needsAnthropicCompactionBeta && (compactionBlocks.length > 0 || sawCompactionStop)) {
+						const compaction = compactionBlocks[0];
+						if (
+							compactionBlocks.length !== 1 ||
+							!compaction?.complete ||
+							compaction.content.trim().length === 0
+						) {
+							throw new AIError.ProviderResponseError(
+								"Anthropic compaction response did not contain exactly one non-empty compaction block",
+								{ provider: model.provider, kind: "output" },
+							);
+						}
+						output.providerPayload = {
+							type: "anthropicCompactionHistory",
+							provider: model.provider,
+							model: model.id,
+							content: compaction.content,
+							encryptedContent: compaction.encryptedContent,
+						};
 					}
 
 					if (output.stopReason === "aborted" || output.stopReason === "error") {
@@ -3372,7 +3484,11 @@ function disableThinkingIfToolChoiceForced(
 	if (toolChoice.type !== "any" && toolChoice.type !== "tool") return;
 
 	delete params.thinking;
-	delete params.context_management;
+	const contextManagement = params.context_management;
+	if (contextManagement) {
+		contextManagement.edits = contextManagement.edits.filter(edit => edit.type !== "clear_thinking_20251015");
+		if (contextManagement.edits.length === 0) delete params.context_management;
+	}
 
 	// Adaptive-only models can't be switched off by omitting `thinking` — a bare
 	// omission defaults to adaptive thinking ON, so a forced-tool turn would still
@@ -3427,15 +3543,16 @@ function applyCacheControlToLastBlock(blocks: ContentBlockParam[], cacheControl:
 	for (let index = blocks.length - 1; index >= 0; index--) {
 		const block = blocks[index];
 		// Anthropic rejects cache_control on generated reasoning, fallback
-		// boundaries, and mid-conversation tool-control blocks. Preserve the
-		// requested trailing boundary on ordinary content, including tool use
-		// and tool results.
+		// boundaries, compaction blocks, and mid-conversation tool-control
+		// blocks. Preserve the requested trailing boundary on ordinary content,
+		// including tool use and tool results.
 		if (
 			block.type === "thinking" ||
 			block.type === "redacted_thinking" ||
 			block.type === "fallback" ||
 			block.type === "tool_addition" ||
-			block.type === "tool_removal"
+			block.type === "tool_removal" ||
+			block.type === "compaction"
 		) {
 			continue;
 		}
@@ -3753,6 +3870,8 @@ type AnthropicParamBuildOptions = {
 	dropAllThinking: boolean;
 	droppedThinkingBlocks?: ReadonlySet<string>;
 	providerSessionState?: AnthropicProviderSessionState;
+	/** The effective endpoint accepts same-provider native compaction replay. */
+	anthropicCompactionReplayEnabled?: boolean;
 	/** Sanitized server-side fallback entries; defaults to `options?.fallbacks` when omitted. */
 	fallbacks?: AnthropicOptions["fallbacks"];
 };
@@ -3773,6 +3892,7 @@ function buildParams(
 		dropAllThinking,
 		droppedThinkingBlocks,
 		providerSessionState,
+		anthropicCompactionReplayEnabled,
 		fallbacks = options?.fallbacks,
 	} = buildOptions;
 	// A session-scoped auto-demote (learned from a live signing 400) clones the
@@ -3893,9 +4013,28 @@ function buildParams(
 		!options?.client &&
 		model.compat.supportsContextManagement !== false &&
 		(thinking?.type === "adaptive" || thinking?.type === "enabled");
-	const contextManagement = shouldKeepThinkingContext
-		? { edits: [{ type: "clear_thinking_20251015" as const, keep: "all" as const }] }
-		: undefined;
+	const contextManagementEdits: NonNullable<MessageCreateParamsStreaming["context_management"]>["edits"] = [];
+	if (shouldKeepThinkingContext) {
+		contextManagementEdits.push({ type: "clear_thinking_20251015", keep: "all" });
+	}
+	if (options?.anthropicCompaction) {
+		contextManagementEdits.push({
+			type: "compact_20260112",
+			trigger: { type: "input_tokens", value: options.anthropicCompaction.triggerTokens },
+			pause_after_compaction: true,
+			...(options.anthropicCompaction.instructions !== undefined
+				? { instructions: options.anthropicCompaction.instructions }
+				: {}),
+		});
+	} else if (buildOptions.anthropicCompactionReplayEnabled) {
+		// Replayed boundaries require an edit even when custom model metadata is incomplete.
+		contextManagementEdits.push({
+			type: "compact_20260112",
+			trigger: { type: "input_tokens", value: model.contextWindow ?? unknownContextCompactionTriggerTokens },
+			pause_after_compaction: true,
+		});
+	}
+	const contextManagement = contextManagementEdits.length > 0 ? { edits: contextManagementEdits } : undefined;
 
 	// Pre-compute output_config. Skip `effort` on Vertex rawPredict: it requires
 	// the `effort-2025-11-24` beta, which that adapter can only accept in the body
@@ -3905,6 +4044,7 @@ function buildParams(
 		serverSideFallbackEnabled: !!fallbacks?.length,
 		dropAllThinking,
 		droppedThinkingBlocks,
+		anthropicCompactionReplayEnabled,
 	});
 	if (providerSessionState) syncAnthropicControlState(providerSessionState, model, wireMessages);
 	systemBlocks = planStableAnthropicSystem(
@@ -4129,6 +4269,7 @@ export function convertAnthropicMessages(
 		serverSideFallbackEnabled?: boolean;
 		dropAllThinking?: boolean;
 		droppedThinkingBlocks?: ReadonlySet<string>;
+		anthropicCompactionReplayEnabled?: boolean;
 	},
 ): AnthropicMessageParam[] {
 	// Indices of params emitted from `developer` messages. After the main pass,
@@ -4136,11 +4277,32 @@ export function convertAnthropicMessages(
 	// upgraded from the `user` role to the authoritative `system` role.
 	const developerParams: Array<{ index: number; payload?: AnthropicMessagePayload }> = [];
 	const params: AnthropicMessageParam[] = [];
+	const anthropicCompactionReplayEnabled =
+		opts?.anthropicCompactionReplayEnabled ?? isOfficialAnthropicApiUrl(model.baseUrl);
 
 	const transformedMessages = transformMessages(messages, model, normalizeToolCallId);
 
 	for (let i = 0; i < transformedMessages.length; i++) {
 		const msg = transformedMessages[i];
+		const compactionPayload = msg.role === "toolResult" ? undefined : msg.providerPayload;
+		if (
+			anthropicCompactionReplayEnabled &&
+			isAnthropicCompactionHistoryPayload(compactionPayload, model.provider, model.id)
+		) {
+			params.push({
+				role: "assistant",
+				content: [
+					{
+						type: "compaction",
+						content: compactionPayload.content,
+						...(compactionPayload.encryptedContent !== null
+							? { encrypted_content: compactionPayload.encryptedContent }
+							: {}),
+					},
+				],
+			});
+			continue;
+		}
 
 		if (msg.role === "user" || msg.role === "developer") {
 			const payload =
@@ -4947,6 +5109,8 @@ function mapStopReason(reason: string): StopReason {
 		case "refusal":
 			return "error";
 		case "pause_turn": // Stop is good enough -> resubmit
+			return "stop";
+		case "compaction":
 			return "stop";
 		case "stop_sequence":
 			return "stop"; // A caller-supplied stop_sequences entry matched; the turn completed normally.

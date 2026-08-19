@@ -1479,14 +1479,13 @@ async function runLoopBody(
 				} else if (
 					!hasMoreToolCalls &&
 					message.stopReason === "stop" &&
-					message.stopDetails?.type === "pause_turn" &&
+					(message.stopDetails?.type === "pause_turn" || message.stopDetails?.type === "compaction") &&
 					pausedTurnContinuations < MAX_PAUSED_TURN_CONTINUATIONS
 				) {
-					// Non-terminal stop: the provider ended the response but not the turn
-					// (e.g. Codex `end_turn: false` on a commentary-only progress update).
-					// Re-sample with the assistant message replayed so the model keeps
-					// working; the next round folds steering/asides in like any other
-					// mid-work turn.
+					// Non-terminal stop: the provider ended the response but not the turn.
+					// Replay the assistant message so pause_turn providers keep working and
+					// Anthropic can continue from a newly returned compaction boundary.
+					// The next round folds steering/asides in like any other mid-work turn.
 					pausedTurnContinuations++;
 					hasMoreToolCalls = true;
 				}

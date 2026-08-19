@@ -167,6 +167,126 @@ describe("issue #986 compaction auth fallback", () => {
 		return { apiKeySpy, crossProviderModel, currentModel, sameProviderModel, triggerAutoCompaction };
 	}
 
+	async function createAnthropicAnchoredFallbackSession() {
+		const baseCurrentModel = getBundledModel("anthropic", "claude-sonnet-4-6");
+		const fallbackModel = getBundledModel("anthropic", "claude-opus-4-6");
+		const configuredCompactionModel = getBundledModel("openai", "gpt-5");
+		if (!baseCurrentModel || !fallbackModel || !configuredCompactionModel) {
+			throw new Error("Expected supported native compaction models");
+		}
+		const currentModel = {
+			...baseCurrentModel,
+			compactionModel: `${configuredCompactionModel.provider}/${configuredCompactionModel.id}`,
+		};
+		const settings = Settings.isolated({
+			"compaction.autoContinue": false,
+			"compaction.keepRecentTokens": 1,
+			"compaction.methodOrder": ["remote", "soft"],
+			"contextPromotion.enabled": false,
+		});
+		settings.setModelRole("smol", `${fallbackModel.provider}/${fallbackModel.id}`);
+		const agent = new Agent({
+			initialState: { model: currentModel, systemPrompt: ["Test"], tools: [], messages: [] },
+		});
+		authStorage = await AuthStorage.create(path.join(tempDir.path(), "anthropic-auth.db"));
+		authStorage.setRuntimeApiKey("anthropic", "anthropic-token");
+		modelRegistry = new ModelRegistry(authStorage, path.join(tempDir.path(), "anthropic-models.yml"));
+		session = new AgentSession({
+			agent,
+			sessionManager: SessionManager.inMemory(),
+			settings,
+			modelRegistry,
+		});
+		session.subscribe(() => {});
+		const firstKeptEntryId = session.sessionManager.appendMessage(userMsg("durable old turn"));
+		session.sessionManager.appendCompaction("provider-native summary", "native summary", firstKeptEntryId, 100, {
+			preserveData: {
+				anthropicNativeCompaction: {
+					provider: currentModel.provider,
+					model: currentModel.id,
+					content: "opaque native boundary",
+					encryptedContent: "encrypted-boundary",
+				},
+			},
+			method: "remote",
+		});
+		for (const [userText, assistantText] of [
+			["first question", "first answer"],
+			["second question", "second answer"],
+		] as const) {
+			session.sessionManager.appendMessage(userMsg(userText));
+			session.sessionManager.appendMessage(assistantMsg(assistantText));
+		}
+		session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
+		vi.spyOn(modelRegistry, "getAvailable").mockReturnValue([currentModel, fallbackModel, configuredCompactionModel]);
+		vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
+
+		const triggerAutoCompaction = async (): Promise<void> => {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			session.subscribe(event => {
+				if (event.type === "auto_compaction_end") resolve();
+			});
+			const contextWindow = currentModel.contextWindow;
+			if (!contextWindow) throw new Error("Expected Anthropic context window");
+			const assistant = {
+				...assistantMsg("threshold reached"),
+				api: currentModel.api,
+				provider: currentModel.provider,
+				model: currentModel.id,
+				usage: {
+					input: contextWindow,
+					output: 1,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: contextWindow + 1,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			};
+			session.agent.emitExternalEvent({ type: "message_end", message: assistant });
+			session.agent.emitExternalEvent({ type: "agent_end", messages: [assistant] });
+			await promise;
+			await session.waitForIdle();
+		};
+
+		return { currentModel, fallbackModel, triggerAutoCompaction };
+	}
+
+	it("manual compaction cannot replace an accepted Anthropic anchor with a configured model", async () => {
+		const { currentModel, fallbackModel } = await createAnthropicAnchoredFallbackSession();
+		const attemptedModels: string[] = [];
+		vi.spyOn(compactionModule, "compact").mockImplementation(
+			async (_preparation, candidate, _apiKey, _instructions, _signal, options) => {
+				expect(options?.activeModel).toBe(currentModel);
+				attemptedModels.push(`${candidate.provider}/${candidate.id}`);
+				if (candidate.id === currentModel.id) {
+					throw new compactionModule.NativeCompactionError(new Error("native compaction transport failed"));
+				}
+				throw new Error(`Anthropic anchor leaked to fallback ${fallbackModel.id}`);
+			},
+		);
+
+		await expect(session.compact()).rejects.toBeInstanceOf(compactionModule.NativeCompactionError);
+		expect(attemptedModels).toEqual([`${currentModel.provider}/${currentModel.id}`]);
+	});
+
+	it("auto compaction cannot replace an accepted Anthropic anchor with a configured model", async () => {
+		const { currentModel, fallbackModel, triggerAutoCompaction } = await createAnthropicAnchoredFallbackSession();
+		const attemptedModels: string[] = [];
+		vi.spyOn(compactionModule, "compact").mockImplementation(
+			async (_preparation, candidate, _apiKey, _instructions, _signal, options) => {
+				expect(options?.activeModel).toBe(currentModel);
+				attemptedModels.push(`${candidate.provider}/${candidate.id}`);
+				if (candidate.id === currentModel.id) {
+					throw new compactionModule.NativeCompactionError(new Error("native compaction transport failed"));
+				}
+				throw new Error(`Anthropic anchor leaked to fallback ${fallbackModel.id}`);
+			},
+		);
+
+		await triggerAutoCompaction();
+		expect(attemptedModels).toEqual([`${currentModel.provider}/${currentModel.id}`]);
+	});
+
 	it("continues same-provider native candidates but stops before crossing providers on non-auth failure", async () => {
 		const { crossProviderModel, currentModel, sameProviderModel, triggerAutoCompaction } =
 			await createAutoNativeFallbackSession();
