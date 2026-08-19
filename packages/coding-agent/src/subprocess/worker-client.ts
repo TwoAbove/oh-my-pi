@@ -166,6 +166,8 @@ export function createWorkerSubprocess<Outbound>(options: {
 	detached?: boolean;
 	/** Treat exit code 0 as unexpected; eval cells can call process.exit(0). */
 	reportCleanExit?: boolean;
+	/** IPC codec; JSON avoids native structured-clone decoder faults for plain-data protocols. */
+	serialization?: "advanced" | "json";
 	/** Whether an idle worker should stop keeping the parent event loop alive. */
 	unref?: boolean;
 }): SpawnedSubprocess<Outbound> {
@@ -189,7 +191,7 @@ export function createWorkerSubprocess<Outbound>(options: {
 		stdin: "ignore",
 		stdout: "ignore",
 		stderr: stderrCapture.target,
-		serialization: "advanced",
+		serialization: options.serialization ?? "advanced",
 		windowsHide: true,
 		ipc(message) {
 			for (const handler of inbound) handler(message as Outbound);
