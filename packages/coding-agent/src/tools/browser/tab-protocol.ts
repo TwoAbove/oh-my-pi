@@ -97,6 +97,8 @@ export interface RunResultOk {
 	displays: Array<TextContent | ImageContent>;
 	returnValue: unknown;
 	screenshots: ScreenshotResult[];
+	/** The run completed, but the worker must be recycled before the next call. */
+	recoverTab?: boolean;
 }
 
 export interface RunErrorPayload {
