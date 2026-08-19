@@ -26,7 +26,7 @@ class FakeStartupWorker {
 	#errorHandlers = new Set<(error: Error) => void>();
 	#messageHandlers = new Set<(msg: WorkerOutbound) => void>();
 	readonly sent: WorkerInbound[] = [];
-	readonly mode = "worker" as const;
+	readonly mode = "process" as const;
 
 	send(msg: WorkerInbound): void {
 		this.sent.push(msg);
@@ -72,9 +72,9 @@ describe("browser tab worker startup", () => {
 		const worker = new FakeStartupWorker();
 		const pending = initializeTabWorkerForTest(worker, initPayload, 1_000);
 
-		worker.emitError(new Error("Cannot find tab-worker-entry.ts"));
+		worker.emitError(new Error("Cannot start browser tab process"));
 
-		await expect(pending).rejects.toThrow("Tab worker failed during startup: Cannot find tab-worker-entry.ts");
+		await expect(pending).rejects.toThrow("Tab worker failed during startup: Cannot start browser tab process");
 		expect(worker.sent).toEqual([{ type: "init", payload: initPayload }]);
 	});
 
@@ -155,11 +155,12 @@ describe("browser init deadline carry-over", () => {
 	beforeAll(async () => {
 		if (!CHROMIUM_AVAILABLE) return;
 		sharedHeadless = await acquireBrowser({ kind: "headless", headless: true }, { cwd: process.cwd() });
-	});
+		holdBrowser(sharedHeadless);
+	}, 30_000);
 
 	afterAll(async () => {
 		if (sharedHeadless) await releaseBrowser(sharedHeadless, { kill: true });
-	});
+	}, 30_000);
 
 	it.skipIf(!CHROMIUM_AVAILABLE)(
 		"counts caller time already spent before acquisition against the worker-init budget",

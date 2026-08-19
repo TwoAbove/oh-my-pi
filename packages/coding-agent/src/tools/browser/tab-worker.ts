@@ -645,8 +645,7 @@ function createRunPageScope(page: Page): RunPageScope {
 	};
 }
 
-function errorPayload(error: unknown): RunErrorPayload {
-	const recoverTab = error instanceof RequestInterceptionCleanupError || undefined;
+function errorPayload(error: unknown, recoverTab = error instanceof RequestInterceptionCleanupError): RunErrorPayload {
 	if (error instanceof ToolAbortError) {
 		return { name: error.name, message: error.message, stack: error.stack, isToolError: false, isAbort: true };
 	}
@@ -1274,6 +1273,7 @@ export class WorkerCore {
 		let returnValue: unknown;
 		let failure: { error: unknown } | undefined;
 		let runPage: RunPageScope | undefined;
+		let recoverTab = false;
 		try {
 			throwIfAborted(signal);
 			runPage = createRunPageScope(this.#requirePage());
@@ -1365,13 +1365,19 @@ export class WorkerCore {
 			try {
 				await runPage?.cleanup();
 			} catch (error) {
-				failure = { error };
+				recoverTab = true;
+				if (!completed && !failure) failure = { error };
 			}
 			failure = this.#foldFloatingRejections(active, failure);
 			if (this.#active?.id === msg.id) this.#active = null;
 		}
 		if (failure) {
-			this.#transport.send({ type: "result", id: msg.id, ok: false, error: errorPayload(failure.error) });
+			this.#transport.send({
+				type: "result",
+				id: msg.id,
+				ok: false,
+				error: errorPayload(failure.error, recoverTab),
+			});
 			return;
 		}
 		if (completed) {
@@ -1380,7 +1386,12 @@ export class WorkerCore {
 				type: "result",
 				id: msg.id,
 				ok: true,
-				payload: { displays: output.finish(), returnValue: cloneSafe(returnValue), screenshots },
+				payload: {
+					displays: output.finish(),
+					returnValue: cloneSafe(returnValue),
+					screenshots,
+					recoverTab: recoverTab || undefined,
+				},
 			});
 		}
 	}
