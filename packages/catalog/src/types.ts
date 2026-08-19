@@ -486,6 +486,11 @@ export interface AnthropicCompat {
 	/** Whether long prompt-cache retention (`ttl: "1h"`) is supported. Default: true for canonical Anthropic API. */
 	supportsLongCacheRetention?: boolean;
 	/**
+	 * Whether this exact model supports Anthropic's provider-native context
+	 * compaction. When unset, auto-detected from the model id.
+	 */
+	supportsNativeCompaction?: boolean;
+	/**
 	 * Whether mid-conversation `role: "system"` messages are accepted in the
 	 * `messages` array (Claude Opus 4.8+ and Claude Fable/Mythos 5 on the
 	 * first-party Claude API and Claude Platform on AWS). When unset,

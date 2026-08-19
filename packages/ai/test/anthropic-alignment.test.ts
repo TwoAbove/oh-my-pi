@@ -4,13 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as tls from "node:tls";
 import { type as arkType } from "@oh-my-pi/omptype";
-import { Effort } from "@oh-my-pi/pi-ai";
+import { Effort, resolveAnthropicBaseUrl } from "@oh-my-pi/pi-ai";
 import {
 	applyClaudeToolPrefix,
 	buildAnthropicClientOptions,
 	buildAnthropicHeaders,
 	claudeCodeSystemInstruction,
 	claudeToolPrefix,
+	convertAnthropicMessages,
 	deriveClaudeDeviceId,
 	generateClaudeCloakingUserId,
 	isClaudeCloakingUserId,
@@ -18,7 +19,7 @@ import {
 	streamAnthropic,
 	stripClaudeToolPrefix,
 } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
+import type { MessageCreateParams, MessageCreateParamsStreaming } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
 import { claudeCodeVersion } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
 import { getEnvApiKey, streamSimple } from "@oh-my-pi/pi-ai/stream";
 import type {
@@ -741,6 +742,191 @@ describe("Anthropic request fingerprint alignment", () => {
 		// No context_management field is sent when thinking is disabled, so the
 		// beta MUST NOT be advertised either.
 		expect(capturedBeta ?? "").not.toContain("context-management-2025-06-27");
+	});
+
+	it("sends the native compaction edit and beta on API-key and OAuth requests", async () => {
+		for (const request of [
+			{ apiKey: "sk-ant-api-test", isOAuth: false },
+			{ apiKey: "sk-ant-oat-test", isOAuth: true },
+		]) {
+			const { promise, resolve } = Promise.withResolvers<{
+				beta: string;
+				body: MessageCreateParamsStreaming;
+			}>();
+			const controller = new AbortController();
+			const fetchMock = (async (_input: string | URL | Request, init?: RequestInit) => {
+				const rawBody = init?.body;
+				const headers = new Headers(init?.headers);
+				resolve({
+					beta: headers.get("anthropic-beta") ?? "",
+					body: JSON.parse(
+						typeof rawBody === "string" ? rawBody : new TextDecoder().decode(rawBody as Uint8Array),
+					) as MessageCreateParamsStreaming,
+				});
+				controller.abort();
+				return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', {
+					status: 200,
+					headers: { "content-type": "text/event-stream" },
+				});
+			}) as typeof fetch;
+
+			streamAnthropic(
+				ANTHROPIC_MODEL,
+				{ messages: [{ role: "user", content: "Compact this", timestamp: Date.now() }] },
+				{
+					...request,
+					signal: controller.signal,
+					thinkingEnabled: true,
+					anthropicCompaction: { triggerTokens: 120_000, instructions: "Keep decisions." },
+					fetch: fetchMock,
+				},
+			);
+			const captured = await promise;
+
+			expect(captured.beta).toContain("compact-2026-01-12");
+			expect(captured.body.context_management).toEqual({
+				edits: [
+					{ type: "clear_thinking_20251015", keep: "all" },
+					{
+						type: "compact_20260112",
+						trigger: { type: "input_tokens", value: 120_000 },
+						pause_after_compaction: true,
+						instructions: "Keep decisions.",
+					},
+				],
+			});
+		}
+	});
+
+	it("forwards SimpleStreamOptions compaction and attaches the beta to injected clients", async () => {
+		const { promise, resolve } = Promise.withResolvers<MessageCreateParamsStreaming>();
+		streamSimple(
+			ANTHROPIC_MODEL,
+			{ messages: [{ role: "user", content: "Compact this", timestamp: Date.now() }] },
+			{
+				apiKey: "sk-ant-api-test",
+				signal: createAbortedSignal(),
+				anthropicCompaction: { triggerTokens: 99_000 },
+				onPayload: payload => resolve(payload as MessageCreateParamsStreaming),
+			},
+		);
+		expect((await promise).context_management).toEqual({
+			edits: [
+				{
+					type: "compact_20260112",
+					trigger: { type: "input_tokens", value: 99_000 },
+					pause_after_compaction: true,
+				},
+			],
+		});
+
+		let capturedOptions: { headers?: Record<string, string> } | undefined;
+		await streamAnthropic(
+			ANTHROPIC_MODEL,
+			{ messages: [{ role: "user", content: "Compact this", timestamp: Date.now() }] },
+			{
+				anthropicCompaction: { triggerTokens: 99_000 },
+				headers: { "anthropic-beta": "caller-beta" },
+				client: {
+					messages: {
+						create: (_params, requestOptions) => {
+							capturedOptions = requestOptions as { headers?: Record<string, string> } | undefined;
+							throw new Error("stop-after-capture");
+						},
+					},
+				},
+			},
+		)
+			.result()
+			.catch(() => undefined);
+		expect(capturedOptions?.headers?.["anthropic-beta"]).toBe("caller-beta,compact-2026-01-12");
+	});
+
+	it("replays same-provider compaction history with its beta and omits placeholder text", async () => {
+		let capturedBeta = "";
+		let capturedBody: MessageCreateParamsStreaming | undefined;
+		const fetchMock = (async (_input: string | URL | Request, init?: RequestInit) => {
+			capturedBeta = (init?.headers as Record<string, string> | undefined)?.["anthropic-beta"] ?? "";
+			capturedBody = JSON.parse(String(init?.body ?? "{}")) as MessageCreateParamsStreaming;
+			return new Response(
+				JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "captured" } }),
+				{ status: 400, headers: { "Content-Type": "application/json" } },
+			);
+		}) as typeof fetch;
+
+		await streamAnthropic(
+			ANTHROPIC_MODEL,
+			{
+				messages: [
+					{
+						role: "user",
+						content: "placeholder summary",
+						providerPayload: {
+							type: "anthropicCompactionHistory",
+							provider: "anthropic",
+							model: ANTHROPIC_MODEL.id,
+							content: "native compacted history",
+							encryptedContent: "enc_history",
+						},
+						timestamp: Date.now(),
+					},
+					{ role: "user", content: "continue from here", timestamp: Date.now() },
+				],
+			},
+			{ apiKey: "sk-ant-api-test", fetch: fetchMock },
+		).result();
+
+		expect(capturedBeta).toContain("compact-2026-01-12");
+		expect(capturedBody?.messages).toHaveLength(2);
+		expect(capturedBody?.messages[0]).toMatchObject({
+			role: "assistant",
+			content: [
+				{
+					type: "compaction",
+					content: "native compacted history",
+					encrypted_content: "enc_history",
+				},
+			],
+		});
+		expect(capturedBody?.messages[1]?.role).toBe("user");
+		expect(JSON.stringify(capturedBody?.messages[1])).toContain("continue from here");
+		expect(JSON.stringify(capturedBody)).not.toContain("placeholder summary");
+		expect(capturedBody?.context_management).toEqual({
+			edits: [
+				{
+					type: "compact_20260112",
+					trigger: { type: "input_tokens", value: 200_000 },
+					pause_after_compaction: true,
+				},
+			],
+		});
+	});
+
+	it("omits a null encrypted compaction field on replay", () => {
+		const converted = convertAnthropicMessages(
+			[
+				{
+					role: "user",
+					content: "placeholder summary",
+					providerPayload: {
+						type: "anthropicCompactionHistory",
+						provider: "anthropic",
+						model: ANTHROPIC_MODEL.id,
+						content: "native compacted history",
+						encryptedContent: null,
+					},
+					timestamp: Date.now(),
+				},
+			],
+			ANTHROPIC_MODEL,
+			false,
+			{ anthropicCompactionReplayEnabled: true },
+		);
+
+		expect(converted[0]).toEqual({
+			role: "assistant",
+			content: [{ type: "compaction", content: "native compacted history" }],
+		});
 	});
 
 	it("billing-header fingerprint uses first user message, not leading developer message", async () => {
@@ -2098,6 +2284,9 @@ describe("Anthropic request fingerprint alignment", () => {
 					dynamicHeaders: {},
 				});
 
+				expect(resolveAnthropicBaseUrl(ANTHROPIC_MODEL, "foundry-token")).toBe(
+					"https://foundry.example.com/anthropic",
+				);
 				expect(options.baseURL).toBe("https://foundry.example.com/anthropic");
 				expect(options.defaultHeaders.Authorization).toBe("Bearer foundry-token");
 				expect(options.defaultHeaders["X-Api-Key"]).toBeUndefined();
@@ -2194,6 +2383,9 @@ describe("Anthropic request fingerprint alignment", () => {
 				});
 
 				// Chat no longer leaks a gateway-scoped key to api.anthropic.com.
+				expect(resolveAnthropicBaseUrl(ANTHROPIC_MODEL, "sk-ant-api-gateway-key")).toBe(
+					"https://my-gateway.example.com",
+				);
 				expect(options.baseURL).toBe("https://my-gateway.example.com");
 				// A non-official gateway forwards ANTHROPIC_CUSTOM_HEADERS, so gateways
 				// that require x-api-key work without enabling Foundry mode.
@@ -2223,6 +2415,7 @@ describe("Anthropic request fingerprint alignment", () => {
 					dynamicHeaders: {},
 				});
 
+				expect(resolveAnthropicBaseUrl(configuredModel, "sk-ant-api-test")).toBe("https://configured.example.com");
 				expect(options.baseURL).toBe("https://configured.example.com");
 			},
 		);
