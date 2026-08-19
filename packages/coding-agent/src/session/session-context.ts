@@ -1,5 +1,10 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { coerceServiceTierByFamily, type ProviderPayload, type ServiceTierByFamily } from "@oh-my-pi/pi-ai";
+import {
+	type AgentMessage,
+	anthropicNativeCompactionPayload,
+	getPreservedAnthropicNativeCompactionData,
+} from "@oh-my-pi/pi-agent-core";
+import { shouldUseAnthropicNativeCompaction } from "@oh-my-pi/pi-agent-core/compaction";
+import { coerceServiceTierByFamily, type Model, type ProviderPayload, type ServiceTierByFamily } from "@oh-my-pi/pi-ai";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import {
 	createBranchSummaryMessage,
@@ -129,6 +134,13 @@ export interface BuildSessionContextOptions {
 	 * hides the call the agent is still waiting on.
 	 */
 	keepDanglingToolCalls?: boolean;
+	/**
+	 * Active provider model for replay eligibility. Anthropic boundaries fail
+	 * closed when omitted; transcript construction does not consult this field.
+	 */
+	activeModel?: Model;
+	/** Whether provider-remote compaction is enabled for the live session. */
+	remoteCompactionEnabled?: boolean;
 }
 
 /**
@@ -168,6 +180,13 @@ export function getOpenAiRemoteCompactionPayload(
 		provider: remote.provider,
 		items: remote.replacementHistory as Array<Record<string, unknown>>,
 	};
+}
+
+export function getAnthropicNativeCompactionPayload(
+	compaction: CompactionEntry | null | undefined,
+): ProviderPayload | undefined {
+	const data = getPreservedAnthropicNativeCompactionData(compaction?.preserveData);
+	return data ? anthropicNativeCompactionPayload(data) : undefined;
 }
 
 export function buildSessionContext(
@@ -282,6 +301,24 @@ export function buildSessionContext(
 			modeData = entry.data;
 		}
 	}
+	// A persisted Anthropic boundary is an effective compaction only while the
+	// current session can replay it. Missing model/settings context deliberately
+	// fails closed, so startup's pre-model pass re-emits raw durable entries.
+	// Transcript construction remains physical and always shows the marker.
+	const openAiCompactionPayload = getOpenAiRemoteCompactionPayload(compaction);
+	const hasAnthropicCompaction =
+		!openAiCompactionPayload && !!compaction?.preserveData && "anthropicNativeCompaction" in compaction.preserveData;
+	const anthropicCompaction = getPreservedAnthropicNativeCompactionData(compaction?.preserveData);
+	const activeModel = options?.activeModel;
+	const anthropicCompactionReplayable =
+		!!anthropicCompaction &&
+		options?.remoteCompactionEnabled === true &&
+		!!activeModel &&
+		anthropicCompaction.provider === activeModel.provider &&
+		anthropicCompaction.model === activeModel.id &&
+		shouldUseAnthropicNativeCompaction(activeModel);
+	const effectiveCompaction =
+		options?.transcript || !hasAnthropicCompaction || anthropicCompactionReplayable ? compaction : null;
 
 	const injectedTtsrRules = Array.from(injectedTtsrRulesSet);
 
@@ -387,7 +424,8 @@ export function buildSessionContext(
 		}
 	} else if (
 		resetBoundaryIdx >= 0 &&
-		resetBoundaryIdx > (compaction ? path.findIndex(e => e.type === "compaction" && e.id === compaction.id) : -1)
+		resetBoundaryIdx >
+			(effectiveCompaction ? path.findIndex(e => e.type === "compaction" && e.id === effectiveCompaction.id) : -1)
 	) {
 		// A `/clear` boundary durably starts emission after it — for BOTH the
 		// collapsed live transcript AND the model context (non-transcript) rebuild
@@ -405,24 +443,25 @@ export function buildSessionContext(
 		for (let i = resetBoundaryIdx + 1; i < path.length; i++) {
 			appendMessage(path[i]);
 		}
-	} else if (compaction) {
-		const providerPayload = getOpenAiRemoteCompactionPayload(compaction);
-		const remoteReplacementHistory = providerPayload?.items;
+	} else if (effectiveCompaction) {
+		const providerPayload = openAiCompactionPayload ?? getAnthropicNativeCompactionPayload(effectiveCompaction);
+		const remoteReplacementHistory =
+			providerPayload?.type === "openaiResponsesHistory" ? providerPayload.items : undefined;
 
 		// Re-attach any archived snapcompact frames so the model can keep
 		// reading the archived history after every context rebuild.
-		const snapcompactArchive = snapcompact.getPreservedArchive(compaction.preserveData);
+		const snapcompactArchive = snapcompact.getPreservedArchive(effectiveCompaction.preserveData);
 		const compactionSummaryMsg = createCompactionSummaryMessage(
-			compaction.summary,
-			compaction.tokensBefore,
-			compaction.timestamp,
+			effectiveCompaction.summary,
+			effectiveCompaction.tokensBefore,
+			effectiveCompaction.timestamp,
 			{
-				shortSummary: compaction.shortSummary,
+				shortSummary: effectiveCompaction.shortSummary,
 				providerPayload,
 				blocks: snapcompactHistoryBlocksForContext(snapcompactArchive, options),
-				warning: compaction.warning,
-				method: compaction.method,
-				tokensAfter: compaction.tokensAfter,
+				warning: effectiveCompaction.warning,
+				method: effectiveCompaction.method,
+				tokensAfter: effectiveCompaction.tokensAfter,
 			},
 		);
 		// Agent context (non-transcript): summary first so the LLM sees the
@@ -431,8 +470,7 @@ export function buildSessionContext(
 			pushMessage(compactionSummaryMsg);
 		}
 
-		// Find compaction index in path
-		const compactionIdx = path.findIndex(e => e.type === "compaction" && e.id === compaction.id);
+		const compactionIdx = path.findIndex(e => e.type === "compaction" && e.id === effectiveCompaction.id);
 
 		// The remote replacement payload (OpenAI remote compaction) carries the
 		// kept turns for the LLM context only; it is not rendered as visible
@@ -444,15 +482,17 @@ export function buildSessionContext(
 			let foundFirstKept = false;
 			for (let i = 0; i < compactionIdx; i++) {
 				const entry = path[i];
-				if (entry.id === compaction.firstKeptEntryId) {
+				if (entry.id === effectiveCompaction.firstKeptEntryId) {
 					foundFirstKept = true;
 				}
 				if (foundFirstKept) {
 					appendMessage(entry);
 				}
 			}
-		} else if (compaction.providerReplayThroughEntryId) {
-			const replayThroughIdx = path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId);
+		} else if (effectiveCompaction.providerReplayThroughEntryId) {
+			const replayThroughIdx = path.findIndex(
+				entry => entry.id === effectiveCompaction.providerReplayThroughEntryId,
+			);
 			if (replayThroughIdx >= 0 && replayThroughIdx < compactionIdx) {
 				for (let i = replayThroughIdx + 1; i < compactionIdx; i++) {
 					appendMessage(path[i]);
@@ -465,7 +505,7 @@ export function buildSessionContext(
 		// the live region where Ctrl+O can expand it. Reset tracking fires
 		// here so the first post-compaction assistant turn — not a kept
 		// pre-compaction one — is marked as a cache miss.
-		if (options?.transcript) handleEntryResetTracking(compaction);
+		if (options?.transcript) handleEntryResetTracking(effectiveCompaction);
 		if (options?.transcript) {
 			pushMessage(compactionSummaryMsg);
 		}

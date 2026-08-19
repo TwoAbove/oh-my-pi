@@ -418,6 +418,60 @@ describe("AgentSession advisor context maintenance", () => {
 		}
 	});
 
+	it("keeps an Anthropic advisor anchor on its active model despite a cross-provider compaction target", async () => {
+		const { advisor, advisorMock, modelRegistry } = createHarness();
+		const baseActiveModel = getBundledModel("anthropic", "claude-sonnet-4-6");
+		const configuredCompactionModel = getBundledModel("openai", "gpt-5");
+		if (!baseActiveModel || !configuredCompactionModel) {
+			throw new Error("Expected supported native compaction models");
+		}
+		const activeModel = {
+			...baseActiveModel,
+			contextWindow: CONTEXT_WINDOW,
+			compactionModel: `${configuredCompactionModel.provider}/${configuredCompactionModel.id}`,
+		};
+		advisor.setModel(activeModel);
+		vi.spyOn(modelRegistry, "getAvailable").mockReturnValue([activeModel, configuredCompactionModel]);
+		vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
+
+		const summary: AdvisorCompactionSummaryFixture = {
+			...compactionSummary(Date.now() - 3_000),
+			providerPayload: {
+				type: "anthropicCompactionHistory",
+				provider: activeModel.provider,
+				model: activeModel.id,
+				content: "opaque advisor boundary",
+				encryptedContent: "encrypted-advisor-boundary",
+			},
+		};
+		advisor.state.messages.splice(
+			0,
+			advisor.state.messages.length,
+			summary,
+			usageAnchor(advisorMock, Date.now() - 2_000),
+			usageAnchor(advisorMock, Date.now() - 1_000),
+		);
+		const compactSpy = vi.spyOn(compactionModule, "compact").mockImplementation(async (preparation, model) => {
+			if (model.provider !== activeModel.provider || model.id !== activeModel.id) {
+				throw new Error(`Anthropic advisor anchor leaked to ${model.provider}/${model.id}`);
+			}
+			return {
+				summary: "anchored advisor summary",
+				shortSummary: "anchored advisor",
+				firstKeptEntryId: preparation.firstKeptEntryId,
+				tokensBefore: 42,
+				preserveData: preparation.previousPreserveData,
+			};
+		});
+
+		await session.prompt("small current update");
+
+		expect(compactSpy.mock.calls.map(([, model]) => `${model.provider}/${model.id}`)).toEqual([
+			`${activeModel.provider}/${activeModel.id}`,
+		]);
+		expect(JSON.stringify(advisor.state.messages)).toContain("anchored advisor summary");
+	});
+
 	it("continues same-provider advisor candidates but stops before crossing providers on non-auth failure", async () => {
 		const { advisor, crossProviderModel, nativeModel, sameProviderModel } = createAdvisorFallbackHarness();
 		const compactSpy = vi.spyOn(compactionModule, "compact").mockImplementation(async (preparation, model) => {
