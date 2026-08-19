@@ -40,6 +40,10 @@ import {
 } from "./cli/worker-selectors";
 import type * as JsProcessEntry from "./eval/js/process-entry";
 import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
+import type {
+	WorkerInbound as BrowserWorkerInbound,
+	WorkerOutbound as BrowserWorkerOutbound,
+} from "./tools/browser/tab-protocol";
 
 if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
 	process.stderr.write(
@@ -175,7 +179,7 @@ async function runSmokeTest(): Promise<void> {
 
 const TINY_WORKER_ARG = "__omp_worker_tiny_inference";
 const STATS_SYNC_WORKER_ARG = "__omp_worker_stats_sync";
-const TAB_WORKER_ARG = "__omp_worker_tab";
+const TAB_PROCESS_ARG = "__omp_worker_tab_process";
 const JS_EVAL_WORKER_ARG = "__omp_worker_js_eval";
 const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
 const STT_WORKER_ARG = "__omp_worker_stt";
@@ -212,12 +216,13 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 	// Bun flushes messages the parent posted before spawn once this entry's
 	// top-level evaluation completes. Install a buffering inbox synchronously
 	// before binding the selected worker's real handler so the parent's
-	// synchronous `init` survives. The dynamically imported tab/eval modules
-	// consume the same inbox after their module evaluation begins.
-	if (arg === TAB_WORKER_ARG) {
-		const parentPort = getWorkerParentPort();
-		if (parentPort) installWorkerInbox(parentPort);
-		await import("./tools/browser/tab-worker-entry");
+	// synchronous `init` survives. The dynamically imported eval module consumes
+	// the same inbox after its module evaluation begins.
+	if (arg === TAB_PROCESS_ARG) {
+		// Keep Puppeteer and the tab runtime out of normal CLI startup; this
+		// selector is the child-process isolation boundary.
+		const { startTabProcess } = await import("./tools/browser/tab-process-entry");
+		await runIpcSubprocessWorker<BrowserWorkerInbound, BrowserWorkerOutbound>(startTabProcess);
 		return true;
 	}
 	if (arg === COMPUTER_WORKER_ARG) {
