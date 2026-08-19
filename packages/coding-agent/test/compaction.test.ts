@@ -882,7 +882,7 @@ describe("remote compaction setting", () => {
 		const preparation = prepareCompaction(entries, {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1000,
-			remoteEnabled: true,
+			remoteEnabled: false,
 		});
 		if (!preparation) throw new Error("Expected compaction preparation");
 
@@ -927,7 +927,7 @@ describe("remote compaction setting", () => {
 		const preparation = prepareCompaction(entries, {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1000,
-			remoteEnabled: true,
+			remoteEnabled: false,
 		});
 		if (!preparation) throw new Error("Expected compaction preparation");
 
@@ -976,7 +976,7 @@ describe("remote compaction setting", () => {
 		const preparation = prepareCompaction(entries, {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
-			remoteEnabled: true,
+			remoteEnabled: false,
 		});
 		if (!preparation) throw new Error("Expected compaction preparation");
 		expect(preparation.isSplitTurn).toBe(true);
@@ -1034,7 +1034,7 @@ describe("remote compaction setting", () => {
 		const preparation = prepareCompaction(entries, {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1000,
-			remoteEnabled: true,
+			remoteEnabled: false,
 		});
 		if (!preparation) throw new Error("Expected compaction preparation");
 
@@ -1291,6 +1291,64 @@ describe("buildSessionContext", () => {
 		if (summaryMsg?.role !== "compactionSummary") throw new Error("Expected compaction summary at index 1");
 		expect(summaryMsg.summary).toContain("Second summary");
 		expect(transcript.cacheMissExplainedAt).toEqual([false, false, false]);
+	});
+
+	it("reconstructs Anthropic native replay only for the matching active model and enabled settings", () => {
+		const model = getBundledModel("anthropic", "claude-sonnet-4-6");
+		if (!model) throw new Error("Expected anthropic/claude-sonnet-4-6 model");
+		const uOld = createMessageEntry(createUserMessage("old-before-keep"));
+		const uKept = createMessageEntry(createUserMessage("kept-user"));
+		const aKept = createMessageEntry(createAssistantMessage("kept-assistant"));
+		const compaction = createCompactionEntry("Remote summary", uKept.id);
+		compaction.preserveData = {
+			anthropicNativeCompaction: {
+				provider: "anthropic",
+				model: model.id,
+				content: "provider compacted history",
+				encryptedContent: "encrypted-boundary",
+			},
+		};
+		const uAfter = createMessageEntry(createUserMessage("after-compact"));
+		const entries = [uOld, uKept, aKept, compaction, uAfter];
+
+		const context = buildSessionContext(entries, undefined, undefined, {
+			activeModel: model,
+			remoteCompactionEnabled: true,
+		});
+
+		expect(context.messages.map(message => message.role)).toEqual(["compactionSummary", "user", "assistant", "user"]);
+		expect(context.messages[0]).toMatchObject({
+			providerPayload: {
+				type: "anthropicCompactionHistory",
+				provider: "anthropic",
+				model: model.id,
+				content: "provider compacted history",
+				encryptedContent: "encrypted-boundary",
+			},
+		});
+		expect(JSON.stringify(context.messages)).toContain("kept-user");
+		expect(JSON.stringify(context.messages)).toContain("kept-assistant");
+
+		for (const ineligible of [
+			buildSessionContext(entries),
+			buildSessionContext(entries, undefined, undefined, {
+				activeModel: model,
+				remoteCompactionEnabled: false,
+			}),
+		]) {
+			expect(ineligible.messages.map(message => message.role)).toEqual(["user", "user", "assistant", "user"]);
+			expect(JSON.stringify(ineligible.messages)).toContain("old-before-keep");
+			expect(JSON.stringify(ineligible.messages)).not.toContain("provider compacted history");
+		}
+
+		const transcript = buildSessionContext(entries, undefined, undefined, { transcript: true });
+		expect(transcript.messages.map(message => message.role)).toEqual([
+			"user",
+			"user",
+			"assistant",
+			"compactionSummary",
+			"user",
+		]);
 	});
 
 	it("keeps kept turns visible when collapsing a remote (OpenAI) compaction", () => {

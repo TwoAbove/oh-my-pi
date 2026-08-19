@@ -11,16 +11,20 @@ import {
 	ThinkingLevel,
 } from "@oh-my-pi/pi-agent-core";
 import {
+	anthropicNativeCompactionPayload,
 	type CompactionResult,
 	calculateContextTokens,
 	compact,
 	compactionContextTokens,
 	createCompactionSummaryMessage,
 	estimateTokens,
+	getAnthropicNativeCompactionPayloadData,
+	getPreservedAnthropicNativeCompactionData,
 	NativeCompactionError,
 	prepareCompaction,
 	type SessionMessageEntry,
 	shouldCompact,
+	shouldUseAnthropicNativeCompaction,
 	shouldUseProviderNativeCompaction,
 } from "@oh-my-pi/pi-agent-core/compaction";
 import type {
@@ -1117,6 +1121,20 @@ export class SessionAdvisors {
 
 	/** Switch one advisor model while preserving its context and effort invariants. */
 	#setAdvisorModel(advisor: ActiveAdvisor, model: Model, requestedThinkingLevel: ThinkingLevel): ThinkingLevel {
+		const preservedAnthropic = advisor.agent.state.messages
+			.filter(message => message.role === "compactionSummary")
+			.map(message => getAnthropicNativeCompactionPayloadData(message.providerPayload))
+			.findLast(data => data !== undefined);
+		if (
+			preservedAnthropic &&
+			(preservedAnthropic.provider !== model.provider ||
+				preservedAnthropic.model !== model.id ||
+				!shouldUseAnthropicNativeCompaction(model))
+		) {
+			throw new NativeCompactionError(
+				new Error("Advisor model switch cannot replay the reusable Anthropic compaction boundary"),
+			);
+		}
 		const resolvedThinkingLevel = resolveThinkingLevelForModel(model, requestedThinkingLevel);
 		const nextThinkingLevel = resolvedThinkingLevel ?? ThinkingLevel.Inherit;
 		advisor.agent.setModel(model);
@@ -1355,8 +1373,13 @@ export class SessionAdvisors {
 			return false;
 		}
 
+		const hasAnthropicBoundary = messages.some(
+			message =>
+				message.role === "compactionSummary" &&
+				getAnthropicNativeCompactionPayloadData(message.providerPayload) !== undefined,
+		);
 		// 1. Try promotion first
-		if (await this.#promoteAdvisorContextModel(advisor, advisorModel, signal)) {
+		if (!hasAnthropicBoundary && (await this.#promoteAdvisorContextModel(advisor, advisorModel, signal))) {
 			// Promotion succeeded, check if new model has enough space
 			const newModel = agent.state.model;
 			const newWindow = newModel.contextWindow ?? 0;
@@ -1374,6 +1397,7 @@ export class SessionAdvisors {
 
 			if (message.role === "compactionSummary") {
 				const advisorSummary = message as AdvisorCompactionSummaryMessage;
+				const anthropicData = getAnthropicNativeCompactionPayloadData(message.providerPayload);
 				return {
 					type: "compaction",
 					id,
@@ -1383,6 +1407,7 @@ export class SessionAdvisors {
 					shortSummary: message.shortSummary,
 					firstKeptEntryId: advisorSummary.firstKeptEntryId || `msg-${i + 1}`,
 					tokensBefore: message.tokensBefore,
+					preserveData: anthropicData ? { anthropicNativeCompaction: anthropicData } : undefined,
 				} satisfies CompactionEntry;
 			}
 
@@ -1395,9 +1420,34 @@ export class SessionAdvisors {
 			} satisfies SessionMessageEntry;
 		});
 
+		const hasAnthropicCompaction = pathEntries.some(
+			entry =>
+				entry.type === "compaction" && !!entry.preserveData && "anthropicNativeCompaction" in entry.preserveData,
+		);
+		const activeModel = agent.state.model;
+		const preparation = prepareCompaction(pathEntries, compactionSettings, activeModel);
+		if (!preparation) {
+			if (hasAnthropicCompaction) {
+				throw new NativeCompactionError(
+					new Error("Advisor compaction cannot replace the existing Anthropic boundary"),
+				);
+			}
+			// Cannot prepare compaction, fallback to re-prime
+			return true;
+		}
+		const anthropicAnchor =
+			!!preparation.previousPreserveData && "anthropicNativeCompaction" in preparation.previousPreserveData;
 		const availableModels = this.#host.modelRegistry.getAvailable();
-		const candidates = this.#host.resolveCompactionModelCandidates(advisorModel, availableModels);
+		const allCandidates = this.#host.resolveCompactionModelCandidates(activeModel, availableModels);
+		const candidates = anthropicAnchor
+			? allCandidates.filter(candidate => shouldUseAnthropicNativeCompaction(candidate, activeModel))
+			: allCandidates;
 		if (candidates.length === 0) {
+			if (anthropicAnchor) {
+				throw new NativeCompactionError(
+					new Error("No compaction candidate can preserve the reusable Anthropic boundary"),
+				);
+			}
 			// No compaction candidates, fallback to re-prime
 			return true;
 		}
@@ -1406,11 +1456,6 @@ export class SessionAdvisors {
 			this.#host.sessionId(),
 			advisor.slug,
 		);
-		const preparation = prepareCompaction(pathEntries, compactionSettings, advisorModel);
-		if (!preparation) {
-			// Cannot prepare compaction, fallback to re-prime
-			return true;
-		}
 
 		const advisorCompactionThinkingLevel: ThinkingLevel | undefined = agent.state.disableReasoning
 			? ThinkingLevel.Off
@@ -1440,7 +1485,7 @@ export class SessionAdvisors {
 			if (
 				nativeCompactionFailure &&
 				(candidate.provider !== nativeCompactionFailure.provider ||
-					!shouldUseProviderNativeCompaction(candidate, compactionSettings))
+					!shouldUseProviderNativeCompaction(candidate, compactionSettings, activeModel))
 			) {
 				throw nativeCompactionFailure.error;
 			}
@@ -1462,6 +1507,7 @@ export class SessionAdvisors {
 					undefined,
 					signal,
 					{
+						activeModel,
 						thinkingLevel: advisorCompactionThinkingLevel,
 						convertToLlm: messages => this.#host.convertToLlmForSideRequest(messages),
 						telemetry,
@@ -1488,6 +1534,13 @@ export class SessionAdvisors {
 		}
 
 		if (!compactResult && nativeCompactionFailure) throw nativeCompactionFailure.error;
+		if (!compactResult && anthropicAnchor) {
+			throw lastError instanceof Error
+				? lastError
+				: new NativeCompactionError(
+						new Error("Advisor compaction could not preserve the reusable Anthropic boundary"),
+					);
+		}
 
 		if (!compactResult) {
 			logger.warn("Advisor compaction failed, falling back to re-prime", { error: String(lastError) });
@@ -1503,8 +1556,15 @@ export class SessionAdvisors {
 		// compaction. Record their exact array boundary on the in-memory summary so
 		// only assistants appended afterward can become the next usage anchor.
 		const advisorUsageAnchorStartIndex = preparation.recentMessages.length + 1;
+		const anthropicData = getPreservedAnthropicNativeCompactionData(compactResult.preserveData);
 		const summaryMessage = {
-			...createCompactionSummaryMessage(summary, tokensBefore, new Date().toISOString(), shortSummary),
+			...createCompactionSummaryMessage(
+				summary,
+				tokensBefore,
+				new Date().toISOString(),
+				shortSummary,
+				anthropicData ? anthropicNativeCompactionPayload(anthropicData) : undefined,
+			),
 			firstKeptEntryId,
 			advisorUsageAnchorStartIndex,
 		} satisfies AdvisorCompactionSummaryMessage;

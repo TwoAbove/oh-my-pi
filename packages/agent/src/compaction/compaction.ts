@@ -37,6 +37,15 @@ import { ThinkingLevel } from "../thinking";
 import { countTokens } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import {
+	ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY,
+	ANTHROPIC_NATIVE_COMPACTION_TRIGGER_TOKENS,
+	anthropicNativeCompactionPayload,
+	getAnthropicNativeCompactionPayloadData,
+	getPreservedAnthropicNativeCompactionData,
+	shouldUseAnthropicNativeCompaction,
+	withAnthropicNativeCompactionPreserveData,
+} from "./anthropic";
+import {
 	buildCompactionV2Request,
 	getCompactionV2PreserveData,
 	requestCompactionV2Streaming,
@@ -221,9 +230,11 @@ export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 export function shouldUseProviderNativeCompaction(
 	model: Model,
 	settings: Pick<CompactionSettings, "remoteEnabled" | "remoteStreamingV2Enabled">,
+	activeModel?: Model,
 ): boolean {
 	if (settings.remoteEnabled === false) return false;
 	return (
+		shouldUseAnthropicNativeCompaction(model, activeModel) ||
 		shouldUseOpenAiRemoteCompaction(model) ||
 		(settings.remoteStreamingV2Enabled !== false && shouldUseCompactionV2Streaming(model))
 	);
@@ -789,6 +800,8 @@ export interface SummaryOptions {
 	initiatorOverride?: MessageAttribution;
 	metadata?: Record<string, unknown>;
 	convertToLlm?: ConvertToLlm;
+	/** Active session model whose request context must be able to replay provider-native compaction. */
+	activeModel?: Model;
 	/**
 	 * Optional telemetry handle. When provided, every LLM call emitted during
 	 * compaction is wrapped in an OTEL chat span tagged with
@@ -1221,28 +1234,31 @@ export interface CompactionPreparation {
 
 /**
  * Whether a prior remote compaction's provider-native replay can still be read
- * by the active model — the model that assembles the request context on every
- * turn. A local compaction (no remote preserve) always can: it holds a real
- * textual summary. A remote compaction (V2 or V1) only can when the active model
- * shares the blob's provider AND remote replay is still enabled; otherwise the
- * active model's encoder drops the payload (see `getOpenAIResponsesHistoryPayload`)
- * and only the opaque placeholder summary survives, so the caller must re-expand
- * the originals into a portable local summary rather than strand that history.
+ * by the active model that assembles every request context. Local compactions
+ * always remain reusable because they hold a real textual summary. Anthropic
+ * replay additionally requires the blob's exact provider/model identity,
+ * catalog capability, official effective endpoint, and enabled remote replay.
  *
- * Judged against the ACTIVE model, not the compaction candidate set: a role
- * model (e.g. `modelRoles.smol`) that still maps to the blob's provider does not
- * let the active model replay it, so keying reuse on "any candidate shares the
- * provider" left a provider-switched session permanently context-less (#6343).
+ * This is judged against the active model, not a compaction role candidate:
+ * another candidate's ability to read a blob cannot stop the active session
+ * from re-expanding originals into a portable local summary.
  */
 function remotePreserveReusable(
 	preserveData: Record<string, unknown> | undefined,
 	activeModel: Model,
 	settings: CompactionSettings,
 ): boolean {
-	const remote = getCompactionV2PreserveData(preserveData) ?? getPreservedOpenAiRemoteCompactionData(preserveData);
+	const hasAnthropic = !!preserveData && ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY in preserveData;
+	const anthropic = getPreservedAnthropicNativeCompactionData(preserveData);
+	if (hasAnthropic && !anthropic) return false;
+	const openAi = getCompactionV2PreserveData(preserveData) ?? getPreservedOpenAiRemoteCompactionData(preserveData);
+	const remote = anthropic ?? openAi;
 	if (!remote) return true;
 	if (settings.remoteEnabled === false) return false;
 	if (remote.provider !== activeModel.provider) return false;
+	if (anthropic) {
+		return anthropic.model === activeModel.id && shouldUseAnthropicNativeCompaction(activeModel);
+	}
 	const v2Ok = settings.remoteStreamingV2Enabled !== false && shouldUseCompactionV2Streaming(activeModel);
 	return v2Ok || shouldUseOpenAiRemoteCompaction(activeModel);
 }
@@ -1463,6 +1479,7 @@ export async function compact(
 		remoteInstructions: options?.remoteInstructions,
 		initiatorOverride: options?.initiatorOverride,
 		metadata: options?.metadata,
+		activeModel: options?.activeModel,
 		convertToLlm: options?.convertToLlm,
 		telemetry: options?.telemetry,
 		// Honor /model thinking selection on every fan-out summarizer.
@@ -1481,6 +1498,28 @@ export async function compact(
 		completeImpl: options?.completeImpl,
 	};
 
+	const activeModel = summaryOptions.activeModel ?? model;
+	const hasPreviousAnthropicCompaction =
+		!!previousPreserveData && ANTHROPIC_NATIVE_COMPACTION_PRESERVE_KEY in previousPreserveData;
+	const previousAnthropicCompaction = getPreservedAnthropicNativeCompactionData(previousPreserveData);
+	const anthropicAnchor =
+		settings.remoteEnabled !== false &&
+		previousAnthropicCompaction?.provider === activeModel.provider &&
+		previousAnthropicCompaction.model === activeModel.id &&
+		shouldUseAnthropicNativeCompaction(activeModel)
+			? previousAnthropicCompaction
+			: undefined;
+	if (hasPreviousAnthropicCompaction && !anthropicAnchor) {
+		throw new NativeCompactionError(
+			new Error("Previous Anthropic compaction boundary is not replayable by the active model"),
+		);
+	}
+	if (anthropicAnchor && !shouldUseAnthropicNativeCompaction(model, activeModel)) {
+		throw new NativeCompactionError(new Error("Anthropic compaction candidate does not match the active model"));
+	}
+	const useAnthropicNativeCompaction =
+		settings.remoteEnabled !== false && shouldUseAnthropicNativeCompaction(model, activeModel);
+
 	const previousSnapcompactArchive = snapcompact.getPreservedArchive(previousPreserveData);
 	const previousSnapcompactArchiveText = previousSnapcompactArchive
 		? snapcompact.archiveSourceText(previousSnapcompactArchive)
@@ -1493,16 +1532,98 @@ export async function compact(
 		? createSnapcompactArchiveMigrationMessage(previousSnapcompactArchiveText)
 		: undefined;
 
-	let preserveData = withOpenAiRemoteCompactionPreserveData(previousPreserveData, undefined);
-	const remoteMessages: AgentMessage[] = [
+	let preserveData = withOpenAiRemoteCompactionPreserveData(
+		withAnthropicNativeCompactionPreserveData(previousPreserveData, undefined),
+		undefined,
+	);
+	const anthropicRemoteMessages: AgentMessage[] = [
 		...(snapcompactArchiveMigrationMessage ? [snapcompactArchiveMigrationMessage] : []),
 		...messagesToSummarize,
 		...turnPrefixMessages,
-		...recentMessages,
 	];
+	const remoteMessages: AgentMessage[] = [...anthropicRemoteMessages, ...recentMessages];
 	let usedRemoteCompaction = false;
 	let nativeCompactionError: unknown;
+	if (useAnthropicNativeCompaction) {
+		const llmMessages = (summaryOptions.convertToLlm ?? defaultConvertToLlm)(anthropicRemoteMessages);
+		const anthropicMessages: Message[] = anthropicAnchor
+			? [
+					{
+						role: "user",
+						content: [{ type: "text", text: "Previous provider-native compaction boundary." }],
+						providerPayload: anthropicNativeCompactionPayload(anthropicAnchor),
+						timestamp: Date.now(),
+					},
+					...llmMessages,
+				]
+			: llmMessages;
+		if (
+			anthropicMessages.length > 0 &&
+			(anthropicAnchor ||
+				countTokens(stringifyJson(anthropicMessages) ?? "") >= ANTHROPIC_NATIVE_COMPACTION_TRIGGER_TOKENS)
+		) {
+			try {
+				let instructions = summaryOptions.promptOverride;
+				if (customInstructions) {
+					instructions = `${instructions ?? SUMMARIZATION_PROMPT}\n\nAdditional focus: ${customInstructions}`;
+				}
+				const response = await instrumentedCompleteSimple(
+					model,
+					{ systemPrompt: [], messages: anthropicMessages },
+					{
+						maxTokens: model.maxTokens ?? undefined,
+						signal,
+						apiKey,
+						initiatorOverride: summaryOptions.initiatorOverride,
+						metadata: summaryOptions.metadata,
+						fetch: summaryOptions.fetch,
+						sessionId: summaryOptions.sessionId,
+						promptCacheKey: summaryOptions.promptCacheKey,
+						providerSessionState: summaryOptions.providerSessionState,
+						anthropicCompaction: {
+							triggerTokens: ANTHROPIC_NATIVE_COMPACTION_TRIGGER_TOKENS,
+							...(instructions !== undefined ? { instructions } : {}),
+						},
+					},
+					{
+						telemetry: summaryOptions.telemetry,
+						oneshotKind: "compaction_summary",
+						completeImpl: summaryOptions.completeImpl,
+					},
+				);
+				if (response.stopReason === "error") {
+					throw createSummarizationError("Anthropic native compaction failed", response);
+				}
+				const nativeCompaction = getAnthropicNativeCompactionPayloadData(response.providerPayload);
+				if (
+					!nativeCompaction ||
+					nativeCompaction.provider !== model.provider ||
+					nativeCompaction.model !== model.id
+				) {
+					throw new Error("Anthropic native compaction returned no valid compaction boundary");
+				}
+				preserveData = withAnthropicNativeCompactionPreserveData(preserveData, nativeCompaction);
+				usedRemoteCompaction = true;
+			} catch (err) {
+				if (signal?.aborted) throw err;
+				nativeCompactionError = selectNativeCompactionError(nativeCompactionError, err);
+				logger.warn("Anthropic native compaction failed", {
+					error: err instanceof Error ? err.message : String(err),
+					model: model.id,
+					provider: model.provider,
+				});
+			}
+		}
+	}
+
+	if (anthropicAnchor && !usedRemoteCompaction) {
+		throw new NativeCompactionError(
+			nativeCompactionError ?? new Error("Anthropic native compaction returned no compaction boundary"),
+		);
+	}
+
 	if (
+		!usedRemoteCompaction &&
 		settings.remoteEnabled !== false &&
 		settings.remoteStreamingV2Enabled !== false &&
 		shouldUseCompactionV2Streaming(model)
@@ -1608,7 +1729,7 @@ export async function compact(
 						),
 					{ signal },
 				);
-				preserveData = withOpenAiRemoteCompactionPreserveData(previousPreserveData, remote);
+				preserveData = withOpenAiRemoteCompactionPreserveData(preserveData, remote);
 				usedRemoteCompaction = true;
 			} catch (err) {
 				// A user/session abort is a cancellation, not a remote failure —
@@ -1633,7 +1754,7 @@ export async function compact(
 	let summary: string;
 
 	if (usedRemoteCompaction) {
-		// Remote compaction (V2 or V1) already compacted remotely; the durable
+		// Provider-native compaction already compacted remotely; the durable
 		// history lives in the provider replay payload (preserveData). Skip local
 		// summarization so a successful remote compaction never pays for a second,
 		// redundant LLM round. If a LATER compaction cannot reuse this payload,
