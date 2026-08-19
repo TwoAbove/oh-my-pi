@@ -1,7 +1,14 @@
-import { getPuppeteerDir, logger, postmortem, Snowflake, withTimeout, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { getPuppeteerDir, logger, postmortem, Snowflake, withTimeout } from "@oh-my-pi/pi-utils";
 import type { Page, Target } from "puppeteer-core";
 import { callSessionTool } from "../../eval/js/tool-bridge";
+import {
+	createWorkerHandle,
+	createWorkerSubprocess,
+	resolveWorkerSpawnCmd,
+	workerEnvFromParent,
+} from "../../subprocess/worker-client";
 import { webpExclusionForModel } from "../../utils/image-loading";
+import { safeSend as safeSendIpc } from "../../utils/ipc";
 import type { ToolSession } from "../index";
 import { expandPath } from "../path-utils";
 import { ToolAbortError, ToolError } from "../tool-errors";
@@ -22,8 +29,6 @@ import type {
 	RunErrorPayload,
 	RunResultOk,
 	SessionSnapshot,
-	Transferable,
-	Transport,
 	WorkerInbound,
 	WorkerInitPayload,
 	WorkerOutbound,
@@ -33,11 +38,16 @@ import type {
 // hidden argv mode, so compiled/npm builds only need one JavaScript entry.
 
 interface WorkerHandle {
-	send(msg: WorkerInbound, transferList?: Transferable[]): void;
+	send(msg: WorkerInbound): void;
 	onMessage(handler: (msg: WorkerOutbound) => void): () => void;
 	onError(handler: (error: Error) => void): () => void;
 	terminate(): Promise<void>;
-	readonly mode: "worker" | "inline";
+	readonly mode: "process";
+}
+
+interface WorkerMonitor {
+	bind(tab: WorkerTabSession): Error | undefined;
+	dispose(): void;
 }
 
 export type DialogPolicy = "accept" | "dismiss";
@@ -82,6 +92,7 @@ export interface WorkerTabSession extends TabSessionBase<PuppeteerBrowserHandle>
 	backend: "worker";
 	worker: WorkerHandle;
 	activateForScreenshot: boolean;
+	detachWorker?: () => void;
 }
 
 export interface CmuxTabSession extends TabSessionBase<CmuxBrowserHandle> {
@@ -166,18 +177,6 @@ const READY_BUDGET_FLOOR_MS = 500;
 const killedTabs = new Map<string, string>();
 const DEFAULT_TAB_CLOSE_TIMEOUT_MS = 5_000;
 class RecoverableWorkerError extends ToolError {}
-const REPORTED_INIT_FAILURE = Symbol("reported-init-failure");
-
-type ReportedInitFailure = Error & { [REPORTED_INIT_FAILURE]?: true };
-
-function markReportedInitFailure(error: Error): Error {
-	(error as ReportedInitFailure)[REPORTED_INIT_FAILURE] = true;
-	return error;
-}
-
-function isReportedInitFailure(error: unknown): boolean {
-	return error instanceof Error && (error as ReportedInitFailure)[REPORTED_INIT_FAILURE] === true;
-}
 
 async function waitForTabCleanup<T>(
 	tab: TabSession,
@@ -310,9 +309,11 @@ async function acquireTabImpl(
 	}
 	let initPayload: WorkerInitPayload;
 	let worker: WorkerHandle;
+	let monitor: WorkerMonitor;
 	try {
 		initPayload = await buildInitPayload(browser, opts);
-		worker = await spawnTabWorker();
+		worker = spawnTabWorker();
+		monitor = createWorkerMonitor(worker);
 	} catch (error) {
 		// Failing before the worker took its own hold must release the
 		// temporary one, or the browser's refCount never reaches 0 again.
@@ -330,41 +331,14 @@ async function acquireTabImpl(
 	try {
 		info = await initializeTabWorker(worker, initPayload, initBudgetMs, startedAt);
 	} catch (error) {
-		// `BuildMessage`-class failures arrive asynchronously via the worker's `error` event,
-		// after `spawnTabWorker`'s synchronous try/catch has already returned. Fall back to
-		// the inline worker here so module-resolution failures don't poison every tab open.
+		monitor.dispose();
 		await worker.terminate().catch(() => undefined);
-		// A headless worker that died mid-init may have already created its page in the
-		// shared browser — a killed worker can't close it, so close the target the worker
+		// A headless process that died mid-init may have already created its page in the
+		// shared browser — a killed process can't close it, so close the target it
 		// reported (no-op when it never got that far).
 		closeAbandonedWorkerPage(browser, worker);
-		if (worker.mode === "inline" || isReportedInitFailure(error)) {
-			if (tempHold || browser.refCount === 0) await releaseBrowser(browser, { kill: false });
-			throw error;
-		}
-		// Fail fast once the caller's init budget is exhausted: its timeout has already
-		// fired, so a retried result would only be discarded by the post-init abort check —
-		// don't spend the phase floors' excess on a cold start nobody is waiting for.
-		if (initBudgetExhausted(initBudgetMs, startedAt)) {
-			if (tempHold || browser.refCount === 0) await releaseBrowser(browser, { kill: false });
-			throw error;
-		}
-		logger.warn("Tab worker init failed; retrying with inline tab worker (no sync-loop guard)", {
-			error: error instanceof Error ? error.message : String(error),
-		});
-		worker = await spawnInlineWorker();
-		try {
-			info = await initializeTabWorker(worker, initPayload, initBudgetMs, startedAt);
-		} catch (inlineError) {
-			await worker.terminate().catch(() => undefined);
-			closeAbandonedWorkerPage(browser, worker);
-			if (tempHold || browser.refCount === 0) await releaseBrowser(browser, { kill: false });
-			const finalError = new ToolError(
-				`Failed to start browser tab worker (inline fallback also failed): ${inlineError instanceof Error ? inlineError.message : String(inlineError)}`,
-			);
-			(finalError as { cause?: unknown }).cause = error;
-			throw finalError;
-		}
+		if (tempHold || browser.refCount === 0) await releaseBrowser(browser, { kill: false });
+		throw error;
 	}
 
 	// If the caller aborted while we were spawning/initializing the worker, tear
@@ -397,8 +371,12 @@ async function acquireTabImpl(
 		activateForScreenshot: initPayload.mode === "headless" || initPayload.activateForScreenshot !== false,
 		ownerSessionId: opts.ownerSessionId,
 	};
-	worker.onMessage(msg => handleTabMessage(tab, msg));
 	tabs.set(name, tab);
+	const bufferedError = attachTabWorker(tab, worker, monitor);
+	if (bufferedError) {
+		await handleTabWorkerError(tab, worker, bufferedError);
+		throw new ToolError(workerCrashReason(bufferedError));
+	}
 	return { tab, created: true };
 }
 
@@ -568,25 +546,29 @@ async function runInTabWithSnapshot(
 			session: snapshot,
 		});
 		try {
-			return await raceWithTimeout(
+			const result = await raceWithTimeout(
 				promise,
 				opts.timeoutMs + GRACE_MS,
 				"Browser code execution hung past grace; tab killed",
 				async reason => await forceKillTab(name, reason),
 			);
+			if (result.recoverTab) {
+				try {
+					await recycleTimedOutWorkerTab(tab, opts.timeoutMs + GRACE_MS);
+				} catch (recycleError) {
+					logger.warn("Failed to recycle browser tab worker; killing tab", {
+						error: recycleError instanceof Error ? recycleError.message : String(recycleError),
+					});
+					await forceKillTab(name, "Browser tab worker recovery failed; tab killed");
+				}
+			}
+			return result;
 		} catch (error) {
 			const runTimedOut =
 				error instanceof ToolError && error.message.startsWith("Browser code execution timed out after ");
 			if (runTimedOut || error instanceof RecoverableWorkerError) {
 				try {
-					if (tab.worker.mode === "inline") {
-						const reason = runTimedOut
-							? "Browser code execution timed out; tab killed"
-							: "Browser request interception cleanup failed; tab killed";
-						await forceKillTab(name, reason);
-					} else {
-						await recycleTimedOutWorkerTab(tab, opts.timeoutMs + GRACE_MS);
-					}
+					await recycleTimedOutWorkerTab(tab, opts.timeoutMs + GRACE_MS);
 				} catch (recycleError) {
 					logger.warn("Failed to recycle browser tab worker; killing tab", {
 						error: recycleError instanceof Error ? recycleError.message : String(recycleError),
@@ -676,6 +658,8 @@ export async function releaseTab(name: string, opts: ReleaseTabOptions = {}): Pr
 			forced = true;
 		}
 	}
+	tab.detachWorker?.();
+	tab.detachWorker = undefined;
 	await tab.worker.terminate().catch(() => undefined);
 	if (forced && tab.kindTag === "headless") {
 		try {
@@ -879,6 +863,8 @@ async function recycleTimedOutWorkerTab(tab: WorkerTabSession, timeoutMs: number
 	// must not restart the recycle's init budget.
 	const startedAt = performance.now();
 	const oldWorker = tab.worker;
+	tab.detachWorker?.();
+	tab.detachWorker = undefined;
 	await oldWorker.terminate().catch(() => undefined);
 	const browserWSEndpoint = tab.browser.browser.wsEndpoint();
 	if (!browserWSEndpoint) throw new ToolError("Browser websocket endpoint is unavailable");
@@ -894,36 +880,23 @@ async function recycleTimedOutWorkerTab(tab: WorkerTabSession, timeoutMs: number
 		timeoutMs,
 		activateForScreenshot: tab.activateForScreenshot,
 	};
-	let worker = await spawnTabWorker();
+	const worker = spawnTabWorker();
+	const monitor = createWorkerMonitor(worker);
+	let info: ReadyInfo;
 	try {
-		const info = await initializeTabWorker(worker, payload, timeoutMs, startedAt);
-		tab.worker = worker;
-		tab.info = info;
-		tab.state = "alive";
-		worker.onMessage(msg => handleTabMessage(tab, msg));
+		info = await initializeTabWorker(worker, payload, timeoutMs, startedAt);
 	} catch (error) {
+		monitor.dispose();
 		await worker.terminate().catch(() => undefined);
-		// The recycle's budget is exhausted: the run caller already timed out, so a
-		// retried init can't beat its deadline — fail fast and let the caller
-		// force-kill the tab instead of spending the phase floors' excess.
-		if (initBudgetExhausted(timeoutMs, startedAt)) {
-			throw error;
-		}
-		worker = await spawnInlineWorker();
-		try {
-			const info = await initializeTabWorker(worker, payload, timeoutMs, startedAt);
-			tab.worker = worker;
-			tab.info = info;
-			tab.state = "alive";
-			worker.onMessage(msg => handleTabMessage(tab, msg));
-		} catch (inlineError) {
-			await worker.terminate().catch(() => undefined);
-			const finalError = new ToolError(
-				`Failed to recycle timed-out browser tab worker (inline fallback also failed): ${inlineError instanceof Error ? inlineError.message : String(inlineError)}`,
-			);
-			Object.defineProperty(finalError, "cause", { value: error, configurable: true });
-			throw finalError;
-		}
+		throw error;
+	}
+	tab.worker = worker;
+	tab.info = info;
+	tab.state = "alive";
+	const bufferedError = attachTabWorker(tab, worker, monitor);
+	if (bufferedError) {
+		await handleTabWorkerError(tab, worker, bufferedError);
+		throw new ToolError(workerCrashReason(bufferedError));
 	}
 }
 
@@ -940,10 +913,25 @@ async function forceKillTab(name: string, reason: string): Promise<void> {
 		tabs.delete(name);
 		return;
 	}
+	tab.detachWorker?.();
+	tab.detachWorker = undefined;
+	let cleanupError: unknown;
 	await tab.worker.terminate().catch(() => undefined);
-	if (tab.kindTag === "headless") await closeOrphanTarget(tab);
-	await releaseBrowser(tab.browser, { kill: false });
-	tabs.delete(name);
+	if (tab.kindTag === "headless") {
+		try {
+			await closeOrphanTarget(tab);
+		} catch (error) {
+			cleanupError = error;
+		}
+	}
+	try {
+		await releaseBrowser(tab.browser, { kill: false });
+	} catch (error) {
+		cleanupError ??= error;
+	} finally {
+		tabs.delete(name);
+	}
+	if (cleanupError) throw cleanupError;
 }
 
 /**
@@ -1076,105 +1064,75 @@ async function raceWithTimeout<T>(
 	}
 }
 
-async function spawnTabWorker(): Promise<WorkerHandle> {
+const TAB_PROCESS_ARG = "__omp_worker_tab_process";
+
+function spawnTabWorker(): WorkerHandle {
+	const spawned = createWorkerSubprocess<WorkerOutbound>({
+		spawnCommand: resolveWorkerSpawnCmd(TAB_PROCESS_ARG),
+		env: workerEnvFromParent(),
+		exitLabel: "browser tab worker",
+		reportCleanExit: true,
+		unref: false,
+	});
+	const handle = createWorkerHandle<WorkerInbound, WorkerOutbound>(spawned, message =>
+		safeSendIpc(spawned.proc, message, "browser-tab"),
+	);
+	return { ...handle, mode: "process" };
+}
+
+function createWorkerMonitor(worker: WorkerHandle): WorkerMonitor {
+	let owner: WorkerTabSession | undefined;
+	let bufferedError: Error | undefined;
+	const unsubscribe = worker.onError(error => {
+		if (!owner) {
+			bufferedError ??= error;
+			return;
+		}
+		void handleTabWorkerError(owner, worker, error);
+	});
+	return {
+		bind(tab) {
+			owner = tab;
+			const error = bufferedError;
+			bufferedError = undefined;
+			return error;
+		},
+		dispose: unsubscribe,
+	};
+}
+
+function attachTabWorker(tab: WorkerTabSession, worker: WorkerHandle, monitor: WorkerMonitor): Error | undefined {
+	const unsubscribeMessages = worker.onMessage(msg => handleTabMessage(tab, msg));
+	tab.detachWorker = () => {
+		unsubscribeMessages();
+		monitor.dispose();
+	};
+	return monitor.bind(tab);
+}
+
+function workerCrashReason(error: Error): string {
+	return `Browser tab process crashed: ${error.message}`;
+}
+
+async function handleTabWorkerError(tab: WorkerTabSession, worker: WorkerHandle, error: Error): Promise<void> {
+	if (tabs.get(tab.name) !== tab || tab.worker !== worker || tab.state !== "alive") return;
+	const reason = workerCrashReason(error);
+	logger.error(reason, { tab: tab.name });
 	try {
-		const hostEntry = workerHostEntry();
-		const worker = hostEntry
-			? new Worker(hostEntry, { type: "module", argv: ["__omp_worker_tab"] })
-			: new Worker(new URL("./tab-worker-entry.ts", import.meta.url).href, { type: "module" });
-		return wrapBunWorker(worker);
-	} catch (err) {
-		logger.warn("Bun Worker spawn failed; using inline tab worker (no sync-loop guard)", {
-			error: err instanceof Error ? err.message : String(err),
+		await forceKillTab(tab.name, reason);
+	} catch (cleanupError) {
+		logger.error("Failed to clean up crashed browser tab process", {
+			tab: tab.name,
+			error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
 		});
-		return spawnInlineWorker();
 	}
 }
 
-function wrapBunWorker(worker: Worker): WorkerHandle {
-	return {
-		mode: "worker",
-		send(msg, transferList) {
-			worker.postMessage(msg, { transfer: transferList ?? [] });
-		},
-		onMessage(handler) {
-			const wrap = (event: MessageEvent): void => handler(event.data as WorkerOutbound);
-			worker.addEventListener("message", wrap);
-			return () => worker.removeEventListener("message", wrap);
-		},
-		onError(handler) {
-			const onError = (event: ErrorEvent): void => handler(errorFromWorkerEvent(event));
-			const onMessageError = (event: MessageEvent): void =>
-				handler(new ToolError(`Tab worker message error: ${String(event.data)}`));
-			worker.addEventListener("error", onError);
-			worker.addEventListener("messageerror", onMessageError);
-			return () => {
-				worker.removeEventListener("error", onError);
-				worker.removeEventListener("messageerror", onMessageError);
-			};
-		},
-		async terminate() {
-			worker.terminate();
-		},
-	};
-}
-
 /**
- * Inline fallback for environments where Bun cannot compile or spawn the worker
- * entry. This preserves normal browser behavior but cannot interrupt synchronous
- * infinite loops because user code runs on the main thread.
- */
-async function spawnInlineWorker(): Promise<WorkerHandle> {
-	const hostListeners = new Set<(message: WorkerOutbound) => void>();
-	const workerListeners = new Set<(message: WorkerInbound) => void>();
-	const workerTransport: Transport = {
-		send: msg =>
-			queueMicrotask(() => {
-				for (const listener of hostListeners) listener(msg as WorkerOutbound);
-			}),
-		onMessage: handler => {
-			const typed = handler as (message: WorkerInbound) => void;
-			workerListeners.add(typed);
-			return () => workerListeners.delete(typed);
-		},
-		close: () => {},
-	};
-	const { WorkerCore } = await import("./tab-worker");
-	new WorkerCore(workerTransport, false);
-	return {
-		mode: "inline",
-		send: msg =>
-			queueMicrotask(() => {
-				for (const listener of workerListeners) listener(msg);
-			}),
-		onMessage: handler => {
-			hostListeners.add(handler);
-			return () => hostListeners.delete(handler);
-		},
-		onError: () => () => {},
-		async terminate() {},
-	};
-}
-
-/**
- * Init a tab worker under a single listener spanning the whole init: a short
- * `setup` handshake (bounded by the cold-start guard so a stalled cold start
- * triggers the inline fallback early) and the ready wait for page acquisition
- * and the first navigation. Both phases are bounded by the time LEFT of the
- * caller's `timeoutMs` budget, measured from `deadlineStart` (performance.now()
- * when the caller's budget began): a retried attempt — the inline fallback
- * after a failed isolated worker — passes the same start, so total init
- * across attempts stays within the caller's timeout instead of the retry
- * restarting the clock. A headless worker's `page-created` report (the new
- * target, sent before the slow post-creation CDP work) is recorded in
- * `workerPageTargets` so a supervisor that kills the worker during init
- * (budget exhausted, aborted open) can close exactly the page the worker
- * created — a killed worker can't clean up after itself. The listener is
- * never removed between the phases: the inline transport delivers messages
- * on microtasks, so a `ready` or `init-failed` emitted right after `setup`
- * (e.g. a fast `page.goto` rejection) could otherwise reach the
- * already-settled setup listener before a phase switch re-listens and be
- * dropped.
+ * Initialize a tab process under one listener spanning the setup handshake and
+ * ready wait. Both phases use the time left in the caller's timeout budget.
+ * A headless process reports `page-created` before slow post-creation CDP work;
+ * recording that target lets the supervisor close it if startup is interrupted.
  */
 async function initializeTabWorker(
 	worker: WorkerHandle,
@@ -1208,7 +1166,7 @@ async function initializeTabWorker(
 			setupDone = true;
 			setup.resolve();
 		} else if (msg.type === "ready") ready.resolve(msg.info);
-		else if (msg.type === "init-failed") failStartup(markReportedInitFailure(errorFromPayload(msg.error)));
+		else if (msg.type === "init-failed") failStartup(errorFromPayload(msg.error));
 		else if (msg.type === "log") logWorkerMessage(msg);
 	});
 	const unlistenError = worker.onError(error => {
@@ -1227,16 +1185,6 @@ async function initializeTabWorker(
 		unlistenError();
 	}
 }
-/**
- * True once the caller's init budget (elapsed since `deadlineStart`) is fully
- * consumed. A retry from this point can't be published — the caller's timeout
- * has already fired, so the post-init abort check would discard the result
- * anyway — so callers fail fast instead of spending the phase floors' excess
- * on a cold start nobody is waiting for.
- */
-function initBudgetExhausted(budgetMs: number, deadlineStart: number): boolean {
-	return budgetMs - Math.round(performance.now() - deadlineStart) <= 0;
-}
 
 export function initializeTabWorkerForTest(
 	worker: WorkerHandle,
@@ -1245,10 +1193,4 @@ export function initializeTabWorkerForTest(
 	deadlineStart: number = performance.now(),
 ): Promise<ReadyInfo> {
 	return initializeTabWorker(worker, payload, timeoutMs, deadlineStart);
-}
-
-function errorFromWorkerEvent(event: ErrorEvent): Error {
-	if (event.error instanceof Error) return event.error;
-	if (event.message) return new Error(event.message);
-	return new Error("Unknown tab worker error");
 }
