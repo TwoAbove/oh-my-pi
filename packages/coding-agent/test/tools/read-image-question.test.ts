@@ -8,6 +8,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ImageAttachmentEntry, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
@@ -188,6 +189,113 @@ describe("read image questions", () => {
 		const parts = (Array.isArray(content) ? content : []) as Array<{ type: string; text?: string }>;
 		expect(parts[0]?.type).toBe("image");
 		expect(parts[1]).toEqual({ type: "text", text: "What text is visible?" });
+	});
+
+	it("keeps retained image hints portable and sends artifact questions to the vision reader", async () => {
+		const artifacts = path.join(testDir, "artifacts");
+		const assets = path.join(artifacts, "0.browser-view.assets");
+		fs.mkdirSync(assets, { recursive: true });
+		fs.writeFileSync(path.join(artifacts, "0.browser-view.log"), "Retained page");
+		fs.writeFileSync(path.join(assets, "screenshot.png"), Buffer.from(TINY_PNG_BASE64, "base64"));
+		fs.writeFileSync(path.join(assets, "index.md"), "Retained page");
+		const stub = createCompleteSimpleSuccessStub("Retained pixels inspected");
+		const session = createSession(testDir, visionModel, "test-key", Settings.isolated(), {
+			activeModel: textOnlyModel,
+		});
+		session.localProtocolOptions = { getArtifactsDir: () => artifacts };
+		const tool = new ReadTool(session, stub.fn);
+		const reference = "artifact://0/screenshot.png";
+		const metadata = await tool.execute("retained-hint", { path: reference });
+		expect(textOf(metadata)).toContain(`${reference}?q=<question>`);
+		expect(textOf(metadata)).not.toContain(assets);
+		const answer = await tool.execute("retained-question", { path: `${reference}?q=What is visible?` });
+		expect(textOf(answer)).toBe("Retained pixels inspected");
+		const request = stub.calls[0]?.[1] as { messages: Array<{ content: Array<{ type: string }> }> };
+		expect(request.messages[0]?.content[0]?.type).toBe("image");
+		await expect(
+			tool.execute("text-question", { path: "artifact://0/index.md?q=What is visible?" }),
+		).rejects.toThrow();
+		expect(textOf(await tool.execute("root-query", { path: "artifact://0?q=unchanged" }))).toContain("Retained page");
+	});
+
+	it("keeps archive image question hints usable after temporary extraction is removed", async () => {
+		const archivePath = path.join(testDir, "retained-images.zip");
+		await writeArchive(archivePath, "zip", [["screen.png", Buffer.from(TINY_PNG_BASE64, "base64")]]);
+		const stub = createCompleteSimpleSuccessStub("Archived pixels inspected");
+		const tool = new ReadTool(
+			createSession(testDir, visionModel, "test-key", Settings.isolated(), { activeModel: textOnlyModel }),
+			stub.fn,
+		);
+		const reference = `${archivePath}:screen.png`;
+		const metadata = await tool.execute("archive-hint", { path: reference });
+		expect(textOf(metadata)).toContain(`${reference}?q=<question>`);
+		expect(textOf(metadata)).not.toContain("omp-archive-read-");
+		const answer = await tool.execute("archive-question", { path: `${reference}?q=What is visible?` });
+		expect(textOf(answer)).toBe("Archived pixels inspected");
+	});
+
+	it("composes retained archive members with selectors and image questions without escaping the bundle", async () => {
+		const artifacts = path.join(testDir, "archive-artifacts");
+		const assets = path.join(artifacts, "1.browser-view.assets");
+		fs.mkdirSync(assets, { recursive: true });
+		fs.writeFileSync(path.join(artifacts, "1.browser-view.log"), "Saved archive");
+		await writeArchive(path.join(assets, "saved.zip"), "zip", [
+			["notes.txt", "alpha\nbeta\ngamma"],
+			["screen.png", Buffer.from(TINY_PNG_BASE64, "base64")],
+			["literal.txt", "inside archive"],
+			["notes:2", "literal archive member"],
+		]);
+		fs.writeFileSync(path.join(assets, "saved.zip:literal.txt"), "literal bundle member");
+		fs.writeFileSync(
+			path.join(assets, "page.mhtml"),
+			[
+				"MIME-Version: 1.0",
+				'Content-Type: multipart/related; boundary="snapshot"',
+				"",
+				"--snapshot",
+				"Content-Type: text/html; charset=utf-8",
+				"Content-Location: https://example.com/",
+				"",
+				"<html><body>Saved HTML</body></html>",
+				"--snapshot--",
+				"",
+			].join("\r\n"),
+		);
+		const stub = createCompleteSimpleSuccessStub("Saved archive pixels inspected");
+		const session = createSession(testDir, visionModel, "test-key", Settings.isolated(), {
+			activeModel: textOnlyModel,
+		});
+		session.localProtocolOptions = { getArtifactsDir: () => artifacts };
+		const tool = new ReadTool(session, stub.fn);
+		const textReference = "artifact://1/saved.zip:notes.txt";
+		const selected = await tool.execute("saved-range", { path: `${textReference}:raw:2-2` });
+		expect(textOf(selected)).toBe("beta");
+		expect(selected.details?.meta?.source).toEqual({ type: "internal", value: textReference });
+		expect(textOf(await tool.execute("saved-mhtml", { path: "artifact://1/page.mhtml:index.html:raw" })).trim()).toBe(
+			"<html><body>Saved HTML</body></html>",
+		);
+		expect(textOf(await tool.execute("saved-literal", { path: "artifact://1/saved.zip:literal.txt:raw" }))).toBe(
+			"literal bundle member",
+		);
+		expect(
+			textOf(await tool.execute("saved-encoded-literal", { path: "artifact://1/saved.zip%3Aliteral.txt:raw" })),
+		).toBe("literal bundle member");
+		expect(
+			textOf(await tool.execute("saved-encoded-archive-member", { path: "artifact://1/saved.zip:notes%3A2:raw" })),
+		).toBe("literal archive member");
+		const imageReference = "artifact://1/saved.zip:screen.png";
+		expect(textOf(await tool.execute("saved-image-hint", { path: imageReference }))).toContain(
+			`${imageReference}?q=<question>`,
+		);
+		expect(textOf(await tool.execute("saved-image-question", { path: `${imageReference}?q=What is visible?` }))).toBe(
+			"Saved archive pixels inspected",
+		);
+		await expect(
+			tool.execute("saved-traversal", { path: "artifact://1/%2e%2e/saved.zip:notes.txt" }),
+		).rejects.toThrow();
+		await writeArchive(path.join(artifacts, "external.zip"), "zip", [["secret.txt", "outside bundle"]]);
+		fs.symlinkSync(path.join(artifacts, "external.zip"), path.join(assets, "external.zip"));
+		await expect(tool.execute("saved-escape", { path: "artifact://1/external.zip:secret.txt" })).rejects.toThrow();
 	});
 
 	it("answers questions about attachment URLs", async () => {

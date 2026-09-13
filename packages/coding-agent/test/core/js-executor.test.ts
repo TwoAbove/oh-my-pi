@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, setDefaultTimeout, vi } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout, vi } from "bun:test";
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
@@ -9,6 +9,7 @@ import { describeEvalTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { createTestToolContext } from "../helpers/tool-context";
 
 // JS eval cold-starts a Bun worker; under --isolate + high CI concurrency that startup
 // can exceed Bun's 5s default per-test timeout, flaking the suite. Give the worker-backed
@@ -66,6 +67,11 @@ describe("executeJs", () => {
 			JSON.stringify({ name: "demo", enabled: true }, null, 2),
 		);
 		await Bun.write(path.join(tempDir.path(), "config.yaml"), "name: demo\nenabled: true\n");
+	});
+
+	beforeEach(() => {
+		const context = createTestToolContext({ settings: session.settings });
+		session.getToolContext = () => context;
 	});
 
 	afterEach(() => {
@@ -387,50 +393,6 @@ describe("executeJs", () => {
 			nullOffsetLimit: '{\n  "name": "demo",',
 			undefinedOffsetLimit: "{",
 		});
-	});
-
-	it("delegates URI reads through the read tool with positional slicing", async () => {
-		const execute = vi.fn(async (_toolCallId: string, args: unknown): Promise<AgentToolResult> => {
-			const record = args as { path: string };
-			return { content: [{ type: "text", text: record.path.endsWith(":1-1400") ? "wide" : "limited" }] };
-		});
-		const toolSession: ToolSession = {
-			...session,
-			getToolByName: name => (name === "read" ? createTool("read", execute) : undefined),
-		};
-
-		const result = await executeJs(
-			[
-				"const wide = await read('artifact://15:raw', 1, 1400);",
-				"const limited = await read('artifact://15:raw', null, 2);",
-				"return { wide, limited };",
-			].join("\n"),
-			{
-				sessionId,
-				session: toolSession,
-				sessionFile,
-			},
-		);
-
-		expect(result.exitCode).toBe(0);
-		expect(getStatusEvents(result)).toHaveLength(2);
-		expect(getJsonData(result)).toEqual({ wide: "wide", limited: "limited" });
-		expect(execute).toHaveBeenNthCalledWith(
-			1,
-			expect.stringMatching(/^js-read-/),
-			{ path: "artifact://15:raw:1-1400", [INTENT_FIELD]: "js prelude" },
-			expect.any(AbortSignal),
-			undefined,
-			undefined,
-		);
-		expect(execute).toHaveBeenNthCalledWith(
-			2,
-			expect.stringMatching(/^js-read-/),
-			{ path: "artifact://15:raw:1-2", [INTENT_FIELD]: "js prelude" },
-			expect.any(AbortSignal),
-			undefined,
-			undefined,
-		);
 	});
 
 	it("rejects directory reads from native read()", async () => {

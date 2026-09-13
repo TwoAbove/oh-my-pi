@@ -6,8 +6,10 @@ import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
 import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
 import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { createBrowserPrelude, createExtensionBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { chromiumAvailable } from "../tools/chromium-probe";
+import { createTestToolContext } from "../helpers/tool-context";
 
 interface FacadeResponse {
 	text: string;
@@ -58,17 +60,21 @@ function responseFor(parameters: unknown): FacadeResponse {
 }
 
 function makeSession(getPreludes?: () => readonly EvalPreludeDefinition[]): ToolSession {
-	return {
-		cwd: process.cwd(),
-		hasUI: false,
-		getSessionFile: () => null,
-		getSessionSpawns: () => null,
+	const context = createTestToolContext({
 		settings: Settings.isolated({
 			"browser.enabled": true,
 			"browser.headless": true,
 			"browser.relay": false,
 			"browser.cmux": false,
 		}),
+	});
+	return {
+		cwd: process.cwd(),
+		hasUI: false,
+		getSessionFile: () => null,
+		getSessionSpawns: () => null,
+		settings: context.settings,
+		getToolContext: () => context,
 		...(getPreludes === undefined ? {} : { getEvalPreludes: getPreludes }),
 	};
 }
@@ -308,6 +314,99 @@ describe("browser facade in real Eval runtimes", () => {
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 
 describe("browser facade Chromium helper E2E", () => {
+	it.skipIf(!CHROMIUM_AVAILABLE)(
+		"isolates extension acquisition and preserves page state and full structured values on reuse",
+		async () => {
+			const session = makeSession();
+			session.settings.override("browser.cdpUrl", "http://127.0.0.1:1");
+			session.settings.override("browser.relay", true);
+			session.settings.override("browser.cmux", true);
+			const browser = createExtensionBrowser(session, { toolCallId: "extension-browser-reuse" });
+			const name = `extension-browser-${crypto.randomUUID()}`;
+			const opened = await browser.open({ name, url: "about:blank" });
+			try {
+				expect(opened).toEqual({
+					name,
+					url: "about:blank",
+					created: true,
+				});
+				const snapshot = browser.list().find(tab => tab.name === name)!;
+				const payload = "Full source \u2603\n".repeat(20_000);
+				await browser.run(name, {
+					fn: "async ({ page }, payload) => { await page.setContent('<main></main>'); await page.evaluate(value => { document.querySelector('main').textContent = value; }, payload); }",
+					args: [payload],
+				});
+				expect((await browser.open({ name })).created).toBe(false);
+				expect(
+					await browser.run<{ source: string }>(name, {
+						code: "return { source: await page.$eval('main', element => element.textContent) };",
+					}),
+				).toEqual({ source: payload });
+				expect(snapshot).toEqual({ name, lastKnownUrl: "about:blank" });
+			} finally {
+				await browser.close(name);
+			}
+			expect(browser.list().some(tab => tab.name === name)).toBe(false);
+		},
+		30_000,
+	);
+
+	it.skipIf(!CHROMIUM_AVAILABLE)(
+		"cancels extension work but still closes its owned tab after parent cancellation",
+		async () => {
+			const session = makeSession();
+			const controller = new AbortController();
+			const browser = createExtensionBrowser(session, {
+				toolCallId: "extension-browser-abort",
+				signal: controller.signal,
+			});
+			const name = `extension-abort-${crypto.randomUUID()}`;
+			await browser.open({ name });
+			try {
+				const run = browser.run(name, { code: "await wait(30_000); return 'should not complete';" });
+				controller.abort();
+				await expect(run).rejects.toBeInstanceOf(ToolAbortError);
+				await expect(browser.open({ name: `${name}-cancelled` })).rejects.toBeInstanceOf(ToolAbortError);
+				expect(browser.list().some(tab => tab.name === `${name}-cancelled`)).toBe(false);
+			} finally {
+				await browser.close(name);
+			}
+			await browser.close(name);
+			expect(browser.list().some(tab => tab.name === name)).toBe(false);
+		},
+		30_000,
+	);
+
+	it.skipIf(!CHROMIUM_AVAILABLE)(
+		"refuses attached tabs without navigating or closing the user's page",
+		async () => {
+			const session = makeSession();
+			const browser = createExtensionBrowser(session, { toolCallId: "extension-browser-attach-denied" });
+			const prelude = createBrowserPrelude(session);
+			const context = { session, toolCallId: "extension-browser-attach-setup" };
+			const name = `extension-owned-${crypto.randomUUID()}`;
+			const attached = `${name}-attached`;
+			await browser.open({ name });
+			try {
+				const endpoint = await browser.run<string>(name, { code: "return browser.wsEndpoint();" });
+				await prelude.invoke(
+					{ action: "open", name: attached, app: { cdp_url: `http://${new URL(endpoint).host}` } },
+					context,
+				);
+				expect(browser.list().some(tab => tab.name === attached)).toBe(false);
+				await expect(browser.run(attached, { code: "await page.goto('about:blank');" })).rejects.toThrow(
+					/not an isolated managed browser tab/,
+				);
+				await expect(browser.close(attached)).rejects.toThrow(/not an isolated managed browser tab/);
+				expect(await browser.run<boolean>(name, { code: "return page.isClosed();" })).toBe(false);
+			} finally {
+				await prelude.invoke({ action: "close", name: attached }, context);
+				await browser.close(name);
+			}
+		},
+		30_000,
+	);
+
 	it.skipIf(!CHROMIUM_AVAILABLE)(
 		"drives a real page through direct helpers, handles, waits, and function and code runs",
 		async () => {

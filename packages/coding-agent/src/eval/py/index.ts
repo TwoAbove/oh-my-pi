@@ -55,6 +55,7 @@ export default {
 		const kernelMode = readSetting<PythonExecutorOptions["kernelMode"]>(opts.session, "python.kernelMode");
 		const identity = resolvePythonKernelIdentity(opts.session);
 		const executorOptions: PythonExecutorOptions = {
+			outputMode: opts.outputMode,
 			cwd: identity.cwd,
 			idleTimeoutMs: opts.idleTimeoutMs,
 			signal: opts.signal,

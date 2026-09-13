@@ -1,4 +1,5 @@
 import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
+import type { BrowserViewReference } from "./view-types";
 
 export type Transferable = Bun.Transferable;
 
@@ -47,6 +48,7 @@ export type WorkerInitPayload =
 			mode: "headless";
 			browserWSEndpoint: string;
 			safeDir: string;
+			retainViews?: boolean;
 			/** Keep the page tied to an OMP-owned worker without pinning a visible window's layout viewport. */
 			emulateViewport?: boolean;
 			viewport?: { width: number; height: number; deviceScaleFactor?: number };
@@ -59,6 +61,7 @@ export type WorkerInitPayload =
 			mode: "attach";
 			browserWSEndpoint: string;
 			safeDir: string;
+			retainViews?: boolean;
 			targetId: string;
 			dialogs?: "accept" | "dismiss";
 			url?: string;
@@ -98,6 +101,7 @@ export interface RunResultOk {
 	displays: Array<TextContent | ImageContent>;
 	returnValue: unknown;
 	screenshots: ScreenshotResult[];
+	views?: BrowserViewReference[];
 	/** The run completed, but the worker must be recycled before the next call. */
 	recoverTab?: boolean;
 }
@@ -108,6 +112,7 @@ export interface RunErrorPayload {
 	stack?: string;
 	isToolError: boolean;
 	isAbort: boolean;
+	views?: BrowserViewReference[];
 	/** The worker could not restore tab-scoped browser state and must be recycled. */
 	recoverTab?: boolean;
 }
@@ -135,6 +140,16 @@ export type WorkerOutbound =
 	| { type: "result"; id: string; ok: true; payload: RunResultOk }
 	| { type: "result"; id: string; ok: false; error: RunErrorPayload }
 	| { type: "tool-call"; id: string; runId: string; name: string; args: unknown }
+	| {
+			type: "view-call";
+			id: string;
+			runId: string;
+			captureId: string;
+			deadlineAt?: number;
+			action: "allocate" | "publish" | "discard";
+			bundleId?: string;
+	  }
+	| { type: "view-cancel"; runId: string; captureId: string }
 	| { type: "log"; level: "debug" | "warn" | "error"; msg: string; meta?: Record<string, unknown> }
 	| { type: "closed" };
 

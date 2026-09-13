@@ -4,6 +4,7 @@
  * Artifacts are stored in a directory alongside the session file,
  * accessible via artifact:// URLs.
  */
+import { linkSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { replaceFileAtomically } from "../utils/atomic-file";
@@ -62,6 +63,67 @@ export async function writeArtifact(path: string, content: string): Promise<numb
 	return expectedBytes;
 }
 
+export interface ArtifactBundleAllocation {
+	id: string;
+	path: string;
+	assetsPath: string;
+	stagingPath: string;
+}
+
+/** Reserve the ID on disk before writing any bundle members. */
+export async function allocateArtifactBundle(allocation: {
+	id: string;
+	path: string;
+}): Promise<ArtifactBundleAllocation> {
+	const assetsPath = allocation.path.replace(/\.log$/, ".assets");
+	const stagingPath = `${allocation.path}.stage-${crypto.randomUUID()}`;
+	await fs.mkdir(stagingPath);
+	return { ...allocation, assetsPath, stagingPath };
+}
+
+/** Resolve a member without permitting lexical traversal or filesystem escape. */
+export async function resolveArtifactMember(root: string, member: string): Promise<string> {
+	const segments = member.split("/");
+	if (!member || segments.some(segment => !segment || segment === "." || segment === "..") || /[\\\0]/.test(member)) {
+		throw new Error("Invalid artifact member path");
+	}
+	const realRoot = await fs.realpath(root);
+	const target = await fs.realpath(path.join(root, ...segments));
+	if (!target.startsWith(`${realRoot}${path.sep}`) || !(await fs.stat(target)).isFile()) {
+		throw new Error("Artifact member escapes its bundle or is not a file");
+	}
+	return target;
+}
+
+function assertPublicationActive(signal?: AbortSignal, deadlineAt?: number): void {
+	signal?.throwIfAborted();
+	if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+		throw new DOMException("Artifact publication deadline exceeded", "TimeoutError");
+	}
+}
+
+/** Publish assets before atomically committing a new, non-overwriting primary hardlink. */
+export async function publishArtifactBundle(
+	bundle: ArtifactBundleAllocation,
+	primaryMember: string,
+	signal?: AbortSignal,
+	deadlineAt?: number,
+): Promise<void> {
+	assertPublicationActive(signal, deadlineAt);
+	const primary = await resolveArtifactMember(bundle.stagingPath, primaryMember);
+	const relativePrimary = path.relative(await fs.realpath(bundle.stagingPath), primary);
+	assertPublicationActive(signal, deadlineAt);
+	await fs.rename(bundle.stagingPath, bundle.assetsPath);
+	// No asynchronous gap between cancellation check and visibility commit.
+	assertPublicationActive(signal, deadlineAt);
+	linkSync(path.join(bundle.assetsPath, relativePrimary), bundle.path);
+}
+
+/** Discard unpublished staging; published assets remain durable and reserve their ID. */
+export async function discardArtifactBundle(bundle: ArtifactBundleAllocation): Promise<void> {
+	await fs.rm(bundle.stagingPath, { recursive: true, force: true });
+}
+
 /**
  * Manages artifact storage for a session.
  *
@@ -114,7 +176,7 @@ export class ArtifactManager {
 		let maxId = -1;
 		for (const file of files) {
 			// Files are named: {id}.{toolType}.log
-			const match = file.match(/^(\d+)\..*\.log$/);
+			const match = file.match(/^(\d+)\..*(?:\.log(?:$|\.stage-|\.tmp-)|\.assets$)/);
 			if (match) {
 				const id = parseInt(match[1], 10);
 				if (id > maxId) maxId = id;
@@ -161,8 +223,7 @@ export class ArtifactManager {
 	 * @param id Artifact ID (numeric string)
 	 */
 	async exists(id: string): Promise<boolean> {
-		const files = await this.listFiles();
-		return files.some(f => f.startsWith(`${id}.`));
+		return (await this.getPath(id)) !== null;
 	}
 
 	/**
@@ -185,7 +246,11 @@ export class ArtifactManager {
 	 */
 	async getPath(id: string): Promise<string | null> {
 		const files = await this.listFiles();
-		const match = files.find(f => f.startsWith(`${id}.`));
-		return match ? path.join(this.#dir, match) : null;
+		for (const file of files) {
+			if (!file.startsWith(`${id}.`) || !file.endsWith(".log")) continue;
+			const candidate = path.join(this.#dir, file);
+			if ((await fs.lstat(candidate)).isFile()) return candidate;
+		}
+		return null;
 	}
 }

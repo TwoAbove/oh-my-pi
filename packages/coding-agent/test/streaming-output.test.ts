@@ -197,6 +197,24 @@ describe("TailBuffer", () => {
 });
 
 describe("OutputSink", () => {
+	test("programmatic output preserves complete producer text across presentation caps", async () => {
+		const sink = new OutputSink({
+			outputMode: "programmatic",
+			spillThreshold: 16,
+			headBytes: 8,
+			maxColumns: 4,
+			artifactMaxBytes: 8,
+		});
+		const chunks = ["\u001b[31mstart\r", "\n", "😀".repeat(100), "\nline".repeat(4000), "\r"];
+		for (const chunk of chunks) sink.push(chunk);
+		const result = await sink.dump();
+		expect(result.output).toBe(chunks.join(""));
+		expect(result.truncated).toBe(false);
+		expect(result.outputBytes).toBe(byteLength(chunks.join("")));
+		expect(result.columnDroppedBytes).toBeUndefined();
+		expect(result.elidedBytes).toBeUndefined();
+	});
+
 	test("tracks totals and adds notice in dump", async () => {
 		const sink = new OutputSink();
 		await sink.push("hello\nworld");

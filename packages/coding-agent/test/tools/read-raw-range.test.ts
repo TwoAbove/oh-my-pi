@@ -1,3 +1,4 @@
+import { createTestToolContext } from "../helpers/tool-context";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -6,6 +7,8 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { formatTruncationMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+import { buildInMemorySelectorResult } from "@oh-my-pi/pi-coding-agent/tools/read-format";
+import { parseSel } from "@oh-my-pi/pi-coding-agent/tools/read-selector";
 
 function getTextOutput(result: { content: Array<{ type: string; text?: string }> }): string {
 	return result.content
@@ -40,6 +43,60 @@ describe("read tool raw range exactness", () => {
 
 	afterEach(async () => {
 		await fs.rm(testDir, { recursive: true, force: true });
+	});
+
+	it("returns oversized programmatic raw files verbatim beyond streaming thresholds", async () => {
+		const text = `\uFEFF${"long-line-".repeat(500_000)}\r\n${"tail\r\n".repeat(4_000)}`;
+		await Bun.write(filePath, text);
+		const result = await tool.execute(
+			"programmatic-raw",
+			{ path: `${filePath}:raw` },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(getTextOutput(result)).toBe(text);
+		expect(result.details?.meta?.truncation).toBeUndefined();
+		const repeated = await tool.execute(
+			"programmatic-repeat",
+			{ path: `${filePath}:raw` },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(getTextOutput(repeated)).toBe(text);
+	});
+
+	it("preserves long selected lines without column or byte caps in programmatic reads", async () => {
+		const selected = `selected-${"x".repeat(80_000)}-end`;
+		await Bun.write(filePath, ["before", selected, "after"].join("\n"));
+		const result = await tool.execute(
+			"programmatic-range",
+			{ path: `${filePath}:2-2` },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(getTextOutput(result)).toContain(selected);
+		expect(result.details?.meta?.truncation).toBeUndefined();
+		const raw = await tool.execute(
+			"programmatic-raw-range",
+			{ path: `${filePath}:raw:2-2` },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(getTextOutput(raw)).toBe(selected);
+	});
+
+	it("returns complete converted in-memory text while preserving raw selectors", () => {
+		const text = `${"converted ".repeat(10_000)}\n${"document\n".repeat(4_000)}`;
+		const session = makeSession(testDir);
+		const options = { entityLabel: "document", outputMode: "programmatic" as const };
+		const full = buildInMemorySelectorResult(session, text, parseSel("raw"), options);
+		expect(getTextOutput(full)).toBe(text);
+		const selected = buildInMemorySelectorResult(session, text, parseSel("raw:2-3"), options);
+		expect(getTextOutput(selected)).toBe("document\ndocument");
 	});
 
 	it("returns exactly the requested single line for raw:N-N", async () => {

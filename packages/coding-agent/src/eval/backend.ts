@@ -5,6 +5,7 @@ import type { EvalDisplayOutput, EvalLanguage, EvalStatusEvent } from "./types";
 
 /** Per-cell execute() options. */
 export interface ExecutorBackendExecOptions {
+	outputMode?: "model" | "programmatic";
 	cwd: string;
 	sessionId: string;
 	sessionFile: string | undefined;

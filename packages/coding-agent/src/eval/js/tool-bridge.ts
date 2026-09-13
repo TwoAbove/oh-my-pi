@@ -1,4 +1,4 @@
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { toolWireSchema, validateToolArguments } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
@@ -157,6 +157,12 @@ function normalizeAgentToolResult(
 	return value;
 }
 
+function programmaticToolContext(session: ToolSession): AgentToolContext {
+	const context = session.getToolContext?.();
+	if (!context) throw new ToolError("Programmatic tool execution requires a session tool context.");
+	return { ...context, outputMode: "programmatic" };
+}
+
 export async function callSessionTool(name: string, args: unknown, options: ToolBridgeOptions): Promise<ToolValue> {
 	if (name === "__prelude__") {
 		const request = parsePreludeRequest(args);
@@ -166,7 +172,7 @@ export async function callSessionTool(name: string, args: unknown, options: Tool
 				session: options.session,
 				toolCallId,
 				signal: options.signal,
-				context: options.session.getToolContext?.(),
+				context: programmaticToolContext(options.session),
 			});
 			return normalizeAgentToolResult(request.name, request.parameters, result, options);
 		} catch (error) {
@@ -249,7 +255,7 @@ export async function callSessionTool(name: string, args: unknown, options: Tool
 			normalizedArgs,
 			options.signal,
 			undefined,
-			options.session.getToolContext?.(),
+			programmaticToolContext(options.session),
 		);
 		return normalizeAgentToolResult(name, normalizedArgs, result, options);
 	} catch (error) {

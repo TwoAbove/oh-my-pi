@@ -45,6 +45,10 @@ export async function extractReadableFromHtml(
 	const extracted = await Defuddle(document as Parameters<typeof Defuddle>[0], url, {
 		separateMarkdown: true,
 		useAsync: false,
+		// Preserve source content rather than pruning by heuristic scores, selectors, or patterns.
+		removePartialSelectors: false,
+		removeLowScoring: false,
+		removeContentPatterns: false,
 	});
 	const contentDocument = parseHTML(`<html><body>${extracted.content}</body></html>`).document;
 	const text = normalize(contentDocument.body?.textContent ?? contentDocument.textContent);
@@ -58,7 +62,7 @@ export async function extractReadableFromHtml(
 		byline: normalize(extracted.author),
 		excerpt: normalize(extracted.description),
 		contentLength: content.length,
-		text: format === "text" ? text : undefined,
-		markdown: format === "markdown" ? markdown : undefined,
+		text,
+		markdown,
 	};
 }

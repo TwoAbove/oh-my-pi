@@ -4,6 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { processFileArguments } from "@oh-my-pi/pi-coding-agent/cli/file-processor";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import {
+	allocateArtifactBundle,
+	ArtifactManager,
+	publishArtifactBundle,
+} from "@oh-my-pi/pi-coding-agent/session/artifacts";
+import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 
 function createPdfWithText(text: string): string {
 	const chunks: string[] = [];
@@ -61,5 +69,45 @@ describe("processFileArguments", () => {
 		expect(result.text).toContain("Hello PDF from issue 1401");
 		expect(result.text).not.toContain("%PDF-1.4");
 		expect(result.text).not.toContain("stream");
+	});
+
+	it("applies raw ranges to converted PDF text in retained artifacts and archives", async () => {
+		const bytes = createPdfWithText("Retained PDF text must remain readable");
+		const manager = new ArtifactManager(testDir);
+		const bundle = await allocateArtifactBundle(await manager.allocatePath("capture"));
+		fs.writeFileSync(path.join(bundle.stagingPath, "index.md"), "Retained document");
+		fs.writeFileSync(path.join(bundle.stagingPath, "document.pdf"), bytes);
+		await publishArtifactBundle(bundle, "index.md");
+		const archivePath = path.join(testDir, "documents.zip");
+		await writeArchive(archivePath, "zip", [["document.pdf", bytes]]);
+		const localPath = path.join(testDir, "document.pdf");
+		fs.writeFileSync(localPath, bytes);
+		const tool = new ReadTool({
+			cwd: testDir,
+			hasUI: false,
+			settings: Settings.isolated(),
+			getSessionFile: () => null,
+			getSessionSpawns: () => "*",
+			getArtifactsDir: () => testDir,
+			localProtocolOptions: { getArtifactsDir: () => testDir },
+		});
+		const local = await tool.execute("local", { path: `${localPath}:raw` });
+		const converted = local.content
+			.filter(c => c.type === "text")
+			.map(c => c.text)
+			.join("\n");
+		const lines = converted.split("\n");
+		const line = lines.findIndex(text => text.includes("Retained PDF text must remain readable"));
+		expect(line).toBeGreaterThanOrEqual(0);
+		for (const source of [`artifact://${bundle.id}/document.pdf`, `${archivePath}:document.pdf`]) {
+			const result = await tool.execute("retained-range", { path: `${source}:raw:${line + 1}-${line + 1}` });
+			expect(
+				result.content
+					.filter(c => c.type === "text")
+					.map(c => c.text)
+					.join("\n"),
+			).toBe(lines[line]);
+		}
+		expect(fs.readFileSync(path.join(bundle.assetsPath, "document.pdf"), "utf8")).toBe(bytes);
 	});
 });

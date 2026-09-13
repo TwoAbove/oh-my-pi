@@ -20,6 +20,7 @@ import {
 	prompt,
 	readImageMetadata,
 } from "@oh-my-pi/pi-utils";
+import { parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
 import { normalizeToLF } from "../edit/normalize";
 import { getEditStore } from "../edit/store";
 import { InternalUrlRouter, resolveLocalUrlToFile, resolveLocalUrlToPath } from "../internal-urls";
@@ -604,8 +605,14 @@ const IMAGE_QUESTION_SELECTOR_ERROR =
 	"The ?q= selector only supports images (raster files, .svg:img, attachment://N, local:// images, PDF page screenshots).";
 
 function splitImageQuestionTarget(readPath: string): { path: string; question?: string } {
+	const artifactMember = readPath.startsWith("artifact://")
+		? parseInternalUrl(splitInternalUrlSel(readPath).path).pathname
+		: "";
 	const supportsQuestion =
-		!readPath.includes("://") || readPath.startsWith("attachment://") || readPath.startsWith("local://");
+		!readPath.includes("://") ||
+		readPath.startsWith("attachment://") ||
+		readPath.startsWith("local://") ||
+		(artifactMember !== "" && artifactMember !== "/");
 	if (!supportsQuestion || parseSqlitePathCandidates(readPath).length > 0) return { path: readPath };
 
 	const queryIndex = readPath.indexOf("?");
@@ -779,6 +786,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		readPath: string,
 		signal?: AbortSignal,
 		routedUrlPredicate?: (entry: string) => boolean,
+		toolContext?: AgentToolContext,
 	): Promise<AgentToolResult<ReadToolDetails> | null> {
 		const parts = await splitDelimitedPathEntry(readPath, this.session.cwd, { routedUrlPredicate });
 		if (!parts) return null;
@@ -799,7 +807,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 
 		for (const part of parts) {
 			try {
-				const result = await this.execute("read-delimited-part", { path: part }, signal);
+				const result = await this.execute("read-delimited-part", { path: part }, signal, undefined, toolContext);
 				displayReadTargets.push(result.details?.suffixResolution?.to ?? part);
 				for (const block of result.content) {
 					if (block.type === "text") {
@@ -852,9 +860,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		suffixResolution: { from: string; to: string } | undefined,
 		question: string | undefined,
 		signal?: AbortSignal,
+		sourceLabel?: string,
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		if (question !== undefined) throw new ToolError(IMAGE_QUESTION_SELECTOR_ERROR);
-		const resolvedDisplayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
+		const resolvedDisplayPath = sourceLabel ?? formatPathRelativeToCwd(absolutePath, this.session.cwd);
 		const mimeType = videoMimeForPath(absolutePath);
 		const selector = parseVideoSelector(sel);
 		if (selector === null && sel !== undefined) {
@@ -1092,6 +1101,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		suffixResolution: { from: string; to: string } | undefined,
 		signal: AbortSignal | undefined,
 		allowBridge = true,
+		immutable = false,
 	): Promise<{
 		outputText: string;
 		columnTruncated: number;
@@ -1235,7 +1245,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				getEditStore(this.session).recordSeenLinesFromBody(absolutePath, tag, outputText);
 				outputText = `${formatReadHashlineHeader(formatPathRelativeToCwd(absolutePath, this.session.cwd), tag)}\n${outputText}`;
 			}
-		} else if (rawSelector && visibleSpans.length > 0) {
+		} else if (!immutable && rawSelector && visibleSpans.length > 0) {
 			const rawSeenLines = lineNumbersFromSpans(visibleSpans);
 			if (rawSeenLines.length > 0) {
 				if (buffered) {
@@ -1259,7 +1269,12 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		toolContext?: AgentToolContext,
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const result = await this.#executeInner(toolCallId, params, signal, onUpdate, toolContext);
-		appendRepeatReadHint(this.session, params.path, result);
+		if (params.path.startsWith("artifact://") && !result.details?.displayReadTargets) {
+			const source = splitInternalUrlSel(splitImageQuestionTarget(params.path).path).path;
+			result.details ??= {};
+			result.details.meta = { ...result.details.meta, source: { type: "internal", value: source } };
+		}
+		if (toolContext?.outputMode !== "programmatic") appendRepeatReadHint(this.session, params.path, result);
 		return result;
 	}
 
@@ -1269,8 +1284,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		signal?: AbortSignal,
 		_onUpdate?: AgentToolUpdateCallback<ReadToolDetails>,
 		_toolContext?: AgentToolContext,
+		immutable = false,
+		sourceLabel?: string,
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		let { path: readPath } = params;
+		const outputMode = _toolContext?.outputMode;
 		if (readPath.startsWith("file://")) {
 			readPath = expandPath(readPath);
 		}
@@ -1278,7 +1296,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		readPath = imageQuestion.path;
 		const question = imageQuestion.question;
 		const questionPath =
-			readPath.startsWith("local://") || readPath.startsWith("attachment://") ? readPath : undefined;
+			sourceLabel ??
+			(readPath.startsWith("local://") || readPath.startsWith("attachment://") || readPath.startsWith("artifact://")
+				? readPath
+				: undefined);
 
 		if (IMAGE_ATTACHMENT_URI_REGEX.test(readPath)) {
 			const attachments = this.session.getImageAttachments?.() ?? [];
@@ -1312,27 +1333,31 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			const urlRaw = isRawSelector(urlSel);
 			if (urlSel.kind === "lines" || urlSel.kind === "tail") {
 				const entry = await fetchReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal, {
-					ensureArtifact: true,
+					ensureArtifact: outputMode !== "programmatic",
 				});
 				return buildInMemorySelectorResult(this.session, entry.output, urlSel, {
+					outputMode,
 					details: { ...entry.details },
 					sourceUrl: entry.details.finalUrl,
 					entityLabel: "URL output",
 					immutable: true,
 				});
 			}
-			return executeReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal);
+			return executeReadUrl(this.session, { path: parsedUrlTarget.path, raw: urlRaw }, signal, { outputMode });
 		}
 
 		// Handle native OMP URLs and custom-scheme resources advertised by MCP servers.
 		const internalRouter = InternalUrlRouter.instance();
 		const delimitedInternalResult = internalRouter.canResolve(readPath)
-			? await this.#tryReadDelimitedPaths(readPath, signal, entry => internalRouter.canResolve(entry))
+			? await this.#tryReadDelimitedPaths(readPath, signal, entry => internalRouter.canResolve(entry), _toolContext)
 			: null;
 		if (delimitedInternalResult) return delimitedInternalResult;
 
 		// Peel malformed selectors through the internal-URL-aware parser before routing.
 		let promotedSelector: string | undefined;
+		let artifactMemberUrl: InternalUrl | undefined;
+		let artifactArchive: { absolutePath: string; archiveSubPath: string } | undefined;
+		let artifactArchiveSource: string | undefined;
 		if (internalRouter.canResolve(readPath)) {
 			const internalTarget = splitInternalUrlSel(readPath);
 			const parsed = parseSel(internalTarget.sel);
@@ -1344,10 +1369,48 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			const urlMeta = parseInternalUrl(internalTarget.path);
 			const scheme = urlMeta.protocol.replace(/:$/, "").toLowerCase();
 			const imageSelectorMessage = "The ':img' selector only supports local .svg and .svgz files.";
-			if (parsed.kind === "image" && scheme !== "local") {
+			if (parsed.kind === "image" && scheme !== "local" && scheme !== "artifact") {
 				throw new ToolError(imageSelectorMessage);
 			}
-			if (scheme === "local") {
+			if (scheme === "artifact" && urlMeta.pathname !== "" && urlMeta.pathname !== "/") {
+				const resolveContext = {
+					cwd: this.session.cwd,
+					settings: this.session.settings,
+					signal,
+					localProtocolOptions: this.session.localProtocolOptions,
+				};
+				let artifact: ResolvedArtifactFile;
+				try {
+					// An existing literal member wins over an archive-looking suffix.
+					artifact = await resolveArtifactFile(urlMeta, resolveContext);
+				} catch (error) {
+					if (!isEnoent(error)) throw error;
+					let resolvedArchive: ResolvedArtifactFile | undefined;
+					for (const candidate of parseArchivePathCandidates(internalTarget.path)) {
+						if (!candidate.subPath) continue;
+						try {
+							resolvedArchive = await resolveArtifactFile(
+								parseInternalUrl(candidate.archivePath),
+								resolveContext,
+							);
+							artifactArchive = {
+								absolutePath: resolvedArchive.path,
+								archiveSubPath: candidate.subPath,
+							};
+							artifactArchiveSource = candidate.archivePath;
+							break;
+						} catch (candidateError) {
+							if (!isEnoent(candidateError)) throw candidateError;
+						}
+					}
+					if (!resolvedArchive) throw error;
+					artifact = resolvedArchive;
+				}
+				artifactMemberUrl = urlMeta;
+				immutable = true;
+				readPath = artifact.path;
+				promotedSelector = internalTarget.sel;
+			} else if (scheme === "local") {
 				const localFile = await resolveLocalUrlToFile(urlMeta, {
 					cwd: this.session.cwd,
 					settings: this.session.settings,
@@ -1363,10 +1426,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					promotedSelector = internalTarget.sel;
 				} else {
 					if (parsed.kind === "image") throw new ToolError(imageSelectorMessage);
-					return this.#handleInternalUrl(internalTarget.path, parsed, signal);
+					return this.#handleInternalUrl(internalTarget.path, parsed, signal, outputMode);
 				}
 			} else {
-				return this.#handleInternalUrl(internalTarget.path, parsed, signal);
+				return this.#handleInternalUrl(internalTarget.path, parsed, signal, outputMode);
 			}
 		}
 
@@ -1383,16 +1446,18 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				? await splitPathAndSelPreferringLiteral(readPath, this.session.cwd)
 				: { path: readPath, sel: promotedSelector };
 		const rawPathIsLiteral =
-			promotedSelector !== undefined
-				? readPath.includes(":") && (await probeLiteralPathExists(readPath, this.session.cwd)) !== "missing"
-				: literalSplit.sel === undefined && splitPathAndSel(readPath).sel !== undefined;
+			artifactMemberUrl !== undefined && artifactArchive === undefined && readPath.includes(":")
+				? true
+				: promotedSelector !== undefined
+					? readPath.includes(":") && (await probeLiteralPathExists(readPath, this.session.cwd)) !== "missing"
+					: literalSplit.sel === undefined && splitPathAndSel(readPath).sel !== undefined;
 
 		let pdfImageRead: PdfImageReadTarget | null = null;
 
 		if (!rawPathIsLiteral) {
-			const archivePath = await resolveArchiveReadPath(this.session, readPath, suffixCache, signal);
+			const archivePath =
+				artifactArchive ?? (await resolveArchiveReadPath(this.session, readPath, suffixCache, signal));
 			if (archivePath) {
-				if (question !== undefined) throw new ToolError(IMAGE_QUESTION_SELECTOR_ERROR);
 				const archiveSubPath =
 					promotedSelector === undefined
 						? splitPathAndSel(archivePath.archiveSubPath)
@@ -1402,8 +1467,27 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					this.session,
 					readPath,
 					archiveParsed,
-					{ ...archivePath, archiveSubPath: archiveSubPath.path },
+					{
+						...archivePath,
+						archiveSubPath: artifactArchive ? decodeURIComponent(archiveSubPath.path) : archiveSubPath.path,
+					},
 					signal,
+					async (memberPath, memberSource) =>
+						this.#executeInner(
+							_toolCallId,
+							{
+								...params,
+								path: `${memberPath}${archiveSubPath.sel === undefined ? "" : `:${archiveSubPath.sel}`}${question === undefined ? "" : `?q=${encodeURIComponent(question)}`}`,
+							},
+							signal,
+							_onUpdate,
+							_toolContext,
+							true,
+							`${memberSource}${archiveSubPath.sel === undefined ? "" : `:${archiveSubPath.sel}`}`,
+						),
+					question,
+					artifactArchiveSource ?? artifactMemberUrl?.href,
+					{ outputMode },
 				);
 			}
 
@@ -1447,7 +1531,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				// workspace scan, but only after literal/archive/sqlite resolution so
 				// real resources containing semicolons retain precedence.
 				if (readPath.includes(";")) {
-					const delimitedResult = await this.#tryReadDelimitedPaths(readPath, signal);
+					const delimitedResult = await this.#tryReadDelimitedPaths(readPath, signal, undefined, _toolContext);
 					if (delimitedResult) return delimitedResult;
 				}
 				// Attempt unique suffix resolution before falling back to the approved-plan
@@ -1486,7 +1570,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				}
 
 				if (!recoveredApprovedPlan && !suffixResolution) {
-					const delimitedResult = await this.#tryReadDelimitedPaths(readPath, signal);
+					const delimitedResult = await this.#tryReadDelimitedPaths(readPath, signal, undefined, _toolContext);
 					if (delimitedResult) return delimitedResult;
 					throw new ToolError(`Path '${localReadPath}' not found`);
 				}
@@ -1502,7 +1586,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			}
 			// Directory listings are deterministic and fast; never abort them mid-scan
 			// (an interrupt would otherwise surface a misleading "Operation aborted").
-			const dirResult = await this.#readDirectory(absolutePath, parsed, undefined);
+			const dirResult = await this.#readDirectory(absolutePath, parsed, undefined, outputMode);
 			if (suffixResolution) {
 				dirResult.details ??= {};
 				dirResult.details.suffixResolution = suffixResolution;
@@ -1511,6 +1595,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		}
 
 		if (parsed.kind === "conflicts") {
+			if (immutable) {
+				throw new ToolError("Conflict selectors cannot register immutable content for editing.");
+			}
 			return this.#readFileConflicts(absolutePath, suffixResolution, signal);
 		}
 
@@ -1529,8 +1616,30 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		const imageMetadata = await readImageMetadata(absolutePath);
 		const mimeType = imageMetadata?.mimeType;
 		const ext = path.extname(absolutePath).toLowerCase();
-		const resolvedDisplayPath = formatPathRelativeToCwd(absolutePath, this.session.cwd);
+		const resolvedDisplayPath =
+			sourceLabel ?? artifactMemberUrl?.href ?? formatPathRelativeToCwd(absolutePath, this.session.cwd);
 		const shouldConvertWithMarkit = CONVERTIBLE_EXTENSIONS.has(ext);
+		if (question !== undefined && !mimeType && parsed.kind !== "image") {
+			throw new ToolError(IMAGE_QUESTION_SELECTOR_ERROR);
+		}
+		if (
+			artifactMemberUrl &&
+			isRawSelector(parsed) &&
+			!mimeType &&
+			!isVideoPath(absolutePath) &&
+			!shouldConvertWithMarkit
+		) {
+			return this.#readArtifactFile(artifactMemberUrl, parsed, signal, outputMode);
+		}
+		if (immutable && isRawSelector(parsed) && !mimeType && !isVideoPath(absolutePath) && !shouldConvertWithMarkit) {
+			return buildInMemorySelectorResult(this.session, await Bun.file(absolutePath).text(), parsed, {
+				outputMode,
+				details: { resolvedPath: absolutePath },
+				sourcePath: absolutePath,
+				entityLabel: "archive entry",
+				immutable: true,
+			});
+		}
 
 		// Profiler reports (macOS `sample` call trees, V8 `.cpuprofile` JSON):
 		// replace the raw dump with a bottleneck summary (hot paths, top self
@@ -1542,9 +1651,12 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			else if (isCpuProfilePath(absolutePath)) rendered = renderCpuProfile(await Bun.file(absolutePath).text());
 			if (rendered) {
 				return buildInMemorySelectorResult(this.session, rendered, parsed, {
+					outputMode,
 					details: { resolvedPath: absolutePath },
 					sourcePath: absolutePath,
 					entityLabel: "profile summary",
+					immutable,
+					sourceInternal: artifactMemberUrl?.href,
 				});
 			}
 		}
@@ -1561,7 +1673,15 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			| undefined;
 
 		if (isVideoPath(absolutePath)) {
-			return this.#readVideoFile(absolutePath, localTarget.sel, fileSize, suffixResolution, question, signal);
+			return this.#readVideoFile(
+				absolutePath,
+				localTarget.sel,
+				fileSize,
+				suffixResolution,
+				question,
+				signal,
+				sourceLabel ?? artifactMemberUrl?.href,
+			);
 		}
 		if (parsed.kind === "image") {
 			({ content, details, sourcePath } = await this.#loadImageContent({
@@ -1598,9 +1718,12 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			}
 			const notebookText = notebookToEditableText(notebookJson, resolvedDisplayPath);
 			return buildInMemorySelectorResult(this.session, notebookText, parsed, {
+				outputMode,
 				details: { resolvedPath: absolutePath },
 				sourcePath: absolutePath,
 				entityLabel: "notebook",
+				immutable,
+				sourceInternal: artifactMemberUrl?.href,
 			});
 		} else if (shouldConvertWithMarkit) {
 			// Convert document via markit.
@@ -1613,12 +1736,15 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				// `file.pdf:50-100` silently returned the head of the document
 				// because only `truncateHead` was being applied.
 				return buildInMemorySelectorResult(this.session, renderedContent, parsed, {
+					outputMode,
 					details: {
 						resolvedPath: absolutePath,
 						contentType: this.session.settings.get("read.renderMarkdown") ? "text/markdown" : undefined,
 					},
 					sourcePath: absolutePath,
 					entityLabel: "document",
+					immutable,
+					sourceInternal: artifactMemberUrl?.href,
 				});
 			} else if (result.error) {
 				content = [{ type: "text", text: `[Cannot read ${ext} file: ${result.error || "conversion failed"}]` }];
@@ -1626,6 +1752,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				content = [{ type: "text", text: `[Cannot read ${ext} file: conversion failed]` }];
 			}
 		} else {
+			if (artifactMemberUrl && !(await isProbablyBinary(absolutePath))) {
+				return this.#readArtifactFile(artifactMemberUrl, parsed, signal, outputMode);
+			}
 			// One read for every consumer below. The sniff, the structural summary,
 			// the rendered window, bracket context and the snapshot hash all want
 			// the same bytes; past the snapshot cap nothing wants the whole file,
@@ -1657,6 +1786,20 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			}
 			// Decode only what survived the sniff.
 			const buffered = wholeFileBytes ? deriveBufferedFileText(wholeFileBytes) : undefined;
+			if (immutable) {
+				return buildInMemorySelectorResult(
+					this.session,
+					buffered?.normalizedText ?? (await Bun.file(absolutePath).text()),
+					parsed,
+					{
+						outputMode,
+						details: { resolvedPath: absolutePath },
+						sourcePath: absolutePath,
+						entityLabel: "archive entry",
+						immutable: true,
+					},
+				);
+			}
 
 			if (
 				parsed.kind === "none" &&
@@ -1705,6 +1848,32 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			}
 
 			if (!content) {
+				if (outputMode === "programmatic") {
+					let text = buffered?.rawText;
+					const bridgePromise = routeReadThroughBridge(this.session, absolutePath);
+					if (bridgePromise !== undefined) {
+						try {
+							text = await bridgePromise;
+						} catch (error) {
+							logger.warn("ACP fs readTextFile failed; falling back to disk", { path: absolutePath, error });
+						}
+					}
+					return buildInMemorySelectorResult(
+						this.session,
+						text ?? (await fs.readFile(absolutePath, "utf8")),
+						parsed,
+						{
+							outputMode,
+							details: markMarkdownContentType(
+								this.session,
+								{ resolvedPath: absolutePath, suffixResolution },
+								absolutePath,
+							),
+							sourcePath: absolutePath,
+							entityLabel: "file",
+						},
+					);
+				}
 				const sel = await resolveFileTailSelector(parsed, absolutePath, buffered);
 				if (sel.kind === "lines" && sel.ranges.length > 1) {
 					const multiResult = await this.#readLocalFileMultiRange(
@@ -2186,6 +2355,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		url: InternalUrl,
 		parsed: ParsedSelector,
 		signal?: AbortSignal,
+		outputMode?: AgentToolContext["outputMode"],
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const artifact = await resolveArtifactFile(url, {
 			cwd: this.session.cwd,
@@ -2195,11 +2365,21 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			skills: this.session.skills,
 			rules: this.session.activeRules,
 		});
-		const artifactUrl = `artifact://${artifact.id}`;
+		const artifactUrl = url.href;
 		const details: ReadToolDetails = {
 			resolvedPath: artifact.path,
 			contentType: "text/plain",
 		};
+		if (outputMode === "programmatic") {
+			return buildInMemorySelectorResult(this.session, await fs.readFile(artifact.path, "utf8"), parsed, {
+				outputMode,
+				details,
+				sourcePath: artifact.path,
+				sourceInternal: url.href,
+				entityLabel: "artifact",
+				immutable: true,
+			});
+		}
 
 		if (parsed.kind === "raw" && artifact.size > MAX_ARTIFACT_RAW_INLINE_BYTES) {
 			return toolResult<ReadToolDetails>(details)
@@ -2227,6 +2407,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				undefined,
 				signal,
 				false,
+				true,
 			);
 			if (read.bridgeResult) return read.bridgeResult;
 			if (read.displayContent) details.displayContent = read.displayContent;
@@ -2404,6 +2585,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		url: string,
 		parsedSel: ParsedSelector,
 		signal?: AbortSignal,
+		outputMode?: AgentToolContext["outputMode"],
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const internalRouter = InternalUrlRouter.instance();
 
@@ -2424,7 +2606,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			hasExtraction = hasPathExtraction || hasQueryExtraction;
 		}
 		if (scheme === "artifact") {
-			return this.#readArtifactFile(urlMeta, parsedSel, signal);
+			return this.#readArtifactFile(urlMeta, parsedSel, signal, outputMode);
 		}
 
 		// local:// files are real on-disk paths. Detect image files and emit a
@@ -2475,6 +2657,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		}
 
 		return buildInMemorySelectorResult(this.session, resource.content, parsedSel, {
+			outputMode,
 			details,
 			sourcePath: resource.sourcePath,
 			sourceInternal: url,
@@ -2535,6 +2718,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		absolutePath: string,
 		parsed: ParsedSelector,
 		signal?: AbortSignal,
+		outputMode?: AgentToolContext["outputMode"],
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const READ_DIRECTORY_MAX_DEPTH = 2;
 		const READ_DIRECTORY_CHILD_LIMIT = 12;
@@ -2596,7 +2780,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			return resultBuilder.done();
 		}
 
-		const truncation = truncateHead(output, { maxLines: Number.MAX_SAFE_INTEGER });
+		const truncation = truncateHead(output, {
+			maxLines: Number.MAX_SAFE_INTEGER,
+			maxBytes: outputMode === "programmatic" ? Number.MAX_SAFE_INTEGER : undefined,
+		});
 		const resultBuilder = toolResult(details).text(truncation.content).sourcePath(tree.rootPath);
 		if (tree.truncated) {
 			resultBuilder.limits({ resultLimit: 1 });

@@ -667,6 +667,22 @@ exit 64
 		expect(result.output).toContain("timed out");
 	});
 
+	it("returns only producer text on programmatic timeout while preserving timeout status", async () => {
+		vi.spyOn(piNatives.Shell.prototype, "run").mockImplementation(async (_options, onChunk) => {
+			onChunk?.(null, "partial producer output\n");
+			return { exitCode: undefined, cancelled: false, timedOut: true };
+		});
+		const result = await executeBash("producer", {
+			cwd: tempDir,
+			timeout: 5000,
+			outputMode: "programmatic",
+			sessionKey: "programmatic-timeout-output",
+		});
+		expect(result.output).toBe("partial producer output\n");
+		expect(result.cancelled).toBe(true);
+		expect(result.timedOut).toBe(true);
+	});
+
 	it("times out before follow-up output", async () => {
 		if (process.platform === "win32") {
 			return;

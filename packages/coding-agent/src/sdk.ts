@@ -116,6 +116,7 @@ import {
 	type PreparedExtension,
 	type RegisteredTool,
 	type ToolDefinition,
+	wrapRegisteredTool,
 	wrapRegisteredTools,
 } from "./extensibility/extensions";
 import {
@@ -235,7 +236,7 @@ import {
 	xdevDocsAll,
 	xdevEntries,
 } from "./tools";
-import { createBrowserPrelude } from "./tools/browser";
+import { createBrowserPrelude, createExtensionBrowser } from "./tools/browser";
 import { isMCPToolName, normalizeToolNames } from "./tools/builtin-names";
 import { createComputerPrelude } from "./tools/computer";
 import { ToolContextStore } from "./tools/context";
@@ -1011,6 +1012,8 @@ function registerEvalCleanup(): void {
 	postmortem.register("python-cleanup", disposeAllKernelSessions);
 }
 
+const customToolDefinitionSources = new WeakMap<ToolDefinition, CustomTool>();
+
 export function customToolToDefinition(tool: CustomTool, sourcePath?: string): ToolDefinition {
 	const definition: ToolDefinition & { [TOOL_DEFINITION_MARKER]: true } = {
 		name: tool.name,
@@ -1045,6 +1048,7 @@ export function customToolToDefinition(tool: CustomTool, sourcePath?: string): T
 			: undefined,
 		[TOOL_DEFINITION_MARKER]: true,
 	};
+	customToolDefinitionSources.set(definition, tool);
 	return definition;
 }
 
@@ -2805,11 +2809,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			cwd,
 			sessionManager,
 			modelRegistry,
+			agentKind,
 			() => (hasSession ? createSessionMemoryRuntimeContext(session, agentDir, cwd) : undefined),
 			settings,
 			localProtocolOptions,
 			() => (hasSession ? session.getAsyncJobSnapshot() : null),
-			agentKind,
 		);
 
 		credentialDisabledTarget = extensionRunner;
@@ -2833,6 +2837,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		});
 		const toolContextStore = new ToolContextStore(getSessionContext);
 		toolSession.getToolContext = () => toolContextStore.getContext();
+		extensionRunner.setBrowserFactory(context => createExtensionBrowser(toolSession, context));
 		const setSessionActiveToolNames = (names: Iterable<string>): void => {
 			const snapshot = Array.from(names);
 			setActiveToolNames(snapshot);
@@ -2865,18 +2870,19 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// Built-in tools get it in `createTools`; extension, SDK-custom, image-gen,
 		// TTS, and startup (non-deferred) MCP tools all funnel through here, so apply
 		// it once at this adapter boundary (idempotent — a no-op if already wrapped).
-		const wrappedExtensionTools: Tool[] = deduplicateMCPToolsByName(
-			wrapRegisteredTools(allCustomTools, extensionRunner).map(wrapToolWithMetaNotice),
-		);
+		const wrappedCustomTools = allCustomTools.map(registered => ({
+			registered,
+			tool: wrapToolWithMetaNotice(wrapRegisteredTool(registered, extensionRunner)),
+		}));
+		const wrappedExtensionTools: Tool[] = deduplicateMCPToolsByName(wrappedCustomTools.map(({ tool }) => tool));
 		const initialMcpManagerToolNames = new Set<string>();
-		for (const tool of wrappedExtensionTools) {
-			const originKey = getMCPToolOriginKey(tool);
-			const matchesManagerOrigin =
-				originKey !== undefined &&
-				initialMcpManagerTools.some(
-					managerTool => managerTool.name === tool.name && getMCPToolOriginKey(managerTool) === originKey,
-				);
-			if (matchesManagerOrigin) initialMcpManagerToolNames.add(tool.name);
+		const selectedExtensionTools = new Set(wrappedExtensionTools);
+		const initialManagerTools = new Set(initialMcpManagerTools);
+		for (const { registered, tool } of wrappedCustomTools) {
+			const source = customToolDefinitionSources.get(registered.definition);
+			if (selectedExtensionTools.has(tool) && source && initialManagerTools.has(source)) {
+				initialMcpManagerToolNames.add(tool.name);
+			}
 		}
 
 		// All built-in tools are active (conditional tools like git/ask return null from factory if disabled)
@@ -2903,8 +2909,25 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// Expose the native built-ins to same-tool `ctx.invokeTool` on re-registered tools. Set after
 		// the override loop so the map holds the natives, not the extension replacements. The context
 		// factory is the loop's own tool context, so a delegated native call sees ordinary session state.
-		extensionRunner.setNativeToolResolver(name => {
-			const tool = nativeToolsByName.get(name);
+		const nativeMcpAdapters = new WeakMap<CustomTool, AgentTool>();
+		extensionRunner.setNativeToolResolver((name, originKey) => {
+			let tool: AgentTool | undefined;
+			if (originKey !== undefined) {
+				const rawTool = toolSession.mcpManager
+					?.getTools()
+					.find(candidate => candidate.name === name && getMCPToolOriginKey(candidate) === originKey);
+				if (!rawTool) return undefined;
+				tool = nativeMcpAdapters.get(rawTool);
+				if (!tool) {
+					tool = wrapRegisteredTool(
+						{ definition: customToolToDefinition(rawTool), extensionPath: "<mcp-native>" },
+						extensionRunner,
+					);
+					nativeMcpAdapters.set(rawTool, tool);
+				}
+			} else {
+				tool = nativeToolsByName.get(name);
+			}
 			return tool ? { tool, makeContext: () => toolContextStore.getContext() } : undefined;
 		});
 		if (deferMCPDiscoveryForUI && mcpManager) {

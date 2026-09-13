@@ -17,6 +17,7 @@ import { loadDirenvEnv } from "./direnv";
 import { buildNonInteractiveEnv } from "./non-interactive-env";
 
 export interface BashExecutorOptions {
+	outputMode?: "model" | "programmatic";
 	cwd?: string;
 	/** Milliseconds before aborting the command; 0 disables the executor deadline. */
 	timeout?: number;
@@ -480,7 +481,8 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		!isPersistentShellCdCommand(command);
 	const snapshotPath = bashShell ? await getOrCreateSnapshot(shell, shellEnv) : null;
 
-	const minimizer = buildMinimizerOptions(settings.getGroup("shellMinimizer"));
+	const minimizer =
+		options?.outputMode === "programmatic" ? undefined : buildMinimizerOptions(settings.getGroup("shellMinimizer"));
 
 	const commandCwd = resolveShellCwd(options?.cwd);
 	// Fold the repo's direnv/devenv env into the command + env so devenv tools
@@ -508,6 +510,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	// Create output sink for truncation and artifact handling
 	const graphics = new TerminalGraphicsDecoder();
 	const sink = new OutputSink({
+		outputMode: options?.outputMode,
 		onChunk: usePty ? undefined : options?.onChunk,
 		artifactPath: options?.artifactPath,
 		artifactId: options?.artifactId,
@@ -535,7 +538,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			decodedImages = await graphics.images();
 		}
 		return {
-			...(await sink.dump(notice)),
+			...(await sink.dump(options?.outputMode === "programmatic" ? undefined : notice)),
 			...(decodedImages.length > 0 ? { images: decodedImages } : {}),
 		};
 	};
@@ -736,7 +739,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		// (or an unavailable allocator) must keep the raw stream rather than
 		// silently dropping the diagnostics the summary elided.
 		const minimized = winner.result.minimized;
-		if (minimized && minimized.text !== minimized.originalText) {
+		if (options?.outputMode !== "programmatic" && minimized && minimized.text !== minimized.originalText) {
 			const artifactId = options?.onMinimizedSave
 				? await options.onMinimizedSave(minimized.originalText, {
 						filter: minimized.filter,

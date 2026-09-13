@@ -1,3 +1,4 @@
+import { createTestToolContext } from "../helpers/tool-context";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -68,6 +69,18 @@ describe("read tool large artifact handling", () => {
 		unregisterArtifactsDir?.();
 		resetRegisteredArtifactDirsForTests();
 		await fs.rm(testDir, { recursive: true, force: true });
+	});
+
+	it("returns complete programmatic raw artifacts instead of a storage notice", async () => {
+		const result = await tool.execute(
+			"programmatic-artifact",
+			{ path: "artifact://0:raw" },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(getTextOutput(result)).toBe(largeArtifactText());
+		expect(result.details?.meta?.truncation).toBeUndefined();
 	});
 
 	it("blocks unbounded raw reads and points to bounded artifact workflows", async () => {
@@ -206,5 +219,32 @@ describe("read tool large artifact handling", () => {
 		} finally {
 			homeSpy.mockRestore();
 		}
+	});
+
+	it("reads bundle text as immutable evidence while preserving its artifact identity", async () => {
+		const assets = path.join(artifactDir, "0.mcp.assets");
+		await fs.mkdir(assets);
+		await fs.writeFile(path.join(assets, "index.md"), "first\nsecond\nthird\n");
+		const reference = "artifact://0/index.md";
+		const numbered = await tool.execute("member-lines", { path: `${reference}:1-3` });
+		const text = getTextOutput(numbered);
+		expect(text).toContain("first");
+		expect(text).toContain("third");
+		expect(text).not.toMatch(/\[[^\]\n]+#[0-9A-F]{4}\]/);
+		expect(numbered.details?.meta?.source).toEqual({ type: "internal", value: reference });
+
+		const raw = await tool.execute("member-raw", { path: `${reference}:raw:2-2` });
+		expect(getTextOutput(raw).trim()).toBe("second");
+		expect(raw.details?.meta?.source).toEqual({ type: "internal", value: reference });
+	});
+
+	it("reads original HTML member bytes with raw instead of converting the evidence", async () => {
+		const assets = path.join(artifactDir, "0.mcp.assets");
+		await fs.mkdir(assets);
+		const original = "<html><body><p>Original &amp; exact</p></body></html>";
+		await fs.writeFile(path.join(assets, "response.html"), original);
+		const result = await tool.execute("member-original", { path: "artifact://0/response.html:raw" });
+		expect(getTextOutput(result)).toBe(original);
+		expect(result.details?.meta?.source).toEqual({ type: "internal", value: "artifact://0/response.html" });
 	});
 });

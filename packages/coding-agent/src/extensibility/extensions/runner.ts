@@ -19,6 +19,7 @@ import type { MemoryRuntimeContext } from "../../memory-backend";
 import { type Theme, theme } from "../../modes/theme/theme";
 import type { AsyncJobSnapshot } from "../../session/agent-session";
 import type { SessionManager } from "../../session/session-manager";
+import type { ExtensionBrowser } from "../../tools/browser";
 import { addFileDeleteFallback, addFileWriteFallback } from "../../tools/file-write-fallback";
 import type { BranchHandler, NavigateTreeHandler, NewSessionHandler } from "../session-handler-types";
 import { ManagedTimers } from "./managed-timers";
@@ -536,17 +537,28 @@ export class ExtensionRunner {
 	}
 
 	/**
-	 * Resolves a tool NAME to its native built-in implementation (the pre-extension-override,
-	 * unwrapped tool) plus a factory for the `AgentToolContext` that native tool expects, or
-	 * undefined when no native built-in of that name exists. Set by the SDK; backs same-tool
-	 * `invokeTool`. The context factory is the same one the agent loop uses for tool execution, so a
+	 * Resolves the original, pre-extension implementation plus its ordinary execution context.
+	 * An origin key selects only the current same-name MCP route; without one, only granted
+	 * native built-ins are eligible. Set by the SDK; backs same-tool `invokeTool`.
+	 * The context factory is the same one the agent loop uses for tool execution, so a
 	 * delegated native call sees the ordinary session tool context (ui, cwd, snapshot state, etc.).
 	 */
-	#nativeToolResolver?: (name: string) => { tool: AgentTool; makeContext: () => AgentToolContext } | undefined;
+	#nativeToolResolver?: (
+		name: string,
+		originKey?: string,
+	) => { tool: AgentTool; makeContext: () => AgentToolContext } | undefined;
+	#browserFactory?: (context: { signal?: AbortSignal; toolCallId: string }) => ExtensionBrowser;
+
+	setBrowserFactory(factory: (context: { signal?: AbortSignal; toolCallId: string }) => ExtensionBrowser): void {
+		this.#browserFactory = factory;
+	}
 
 	/** Wires the native-tool resolver used by {@link invokeNativeTool}. */
 	setNativeToolResolver(
-		resolve: (name: string) => { tool: AgentTool; makeContext: () => AgentToolContext } | undefined,
+		resolve: (
+			name: string,
+			originKey?: string,
+		) => { tool: AgentTool; makeContext: () => AgentToolContext } | undefined,
 	): void {
 		this.#nativeToolResolver = resolve;
 	}
@@ -571,6 +583,7 @@ export class ExtensionRunner {
 			signal?: AbortSignal;
 			onUpdate?: AgentToolUpdateCallback<TDetails>;
 			depth?: number;
+			originKey?: string;
 			/**
 			 * The caller tool's own context. Reused for the native call so metadata the native tool
 			 * reads — `toolCall` (write/edit LSP batch flushing) and provider metadata /
@@ -580,8 +593,11 @@ export class ExtensionRunner {
 			callerContext?: AgentToolContext;
 		},
 	): Promise<AgentToolResult<TDetails>> {
-		const resolved = this.#nativeToolResolver?.(name);
-		if (!resolved) throw new Error(`invokeTool: no native built-in named "${name}" to delegate to`);
+		const resolved = this.#nativeToolResolver?.(name, options?.originKey);
+		if (!resolved)
+			throw new Error(
+				`invokeTool: no native ${options?.originKey === undefined ? "built-in" : "MCP tool with matching origin"} named "${name}" to delegate to`,
+			);
 		const depth = options?.depth ?? 0;
 		if (depth >= 8) {
 			throw new Error(`invokeTool: delegation depth exceeded 8 (recursive invokeTool for "${name}"?)`);
@@ -603,6 +619,7 @@ export class ExtensionRunner {
 		_initialCwd: string,
 		private readonly sessionManager: SessionManager,
 		private readonly modelRegistry: ModelRegistry,
+		private readonly agentKind: "main" | "sub",
 		getMemory?: () => MemoryRuntimeContext | undefined,
 		private readonly settings?: Settings,
 		private readonly localProtocolOptions?: LocalProtocolOptions,
@@ -619,7 +636,6 @@ export class ExtensionRunner {
 	 * `sessionManager`'s own `#cwd`, not a process-global. Reading it here
 	 * via the getter — instead of caching the constructor-time value in a
 	 * field — keeps every `ExtensionContext` built below in sync with this
-		private readonly agentKind: "main" | "sub",
 	 * session's actual, current directory. Deliberately `sessionManager.getCwd()`
 	 * rather than `getProjectDir()`: the latter is a single process-wide value
 	 * that only the interactive TUI's `/move` handler happens to also update
@@ -1161,6 +1177,8 @@ export class ExtensionRunner {
 		model?: Model,
 		delegation?: {
 			toolName: string;
+			originKey?: string;
+			toolCallId?: string;
 			depth?: number;
 			context?: AgentToolContext;
 			signal?: AbortSignal;
@@ -1168,13 +1186,24 @@ export class ExtensionRunner {
 		},
 	): ExtensionContext {
 		const getModel = model ? () => model : this.#getModel;
+		const browserFactory = this.#browserFactory;
+		const browserContext = {
+			signal: delegation?.signal,
+			toolCallId: delegation?.toolCallId ?? `extension-${crypto.randomUUID()}`,
+		};
+		let browser: ExtensionBrowser | undefined;
 		return {
+			get browser() {
+				if (!browserFactory) throw new Error("Extension browser is unavailable: browser factory is not bound");
+				return (browser ??= browserFactory(browserContext));
+			},
 			ui: this.#uiContext,
 			mode: this.#mode,
 			getContextUsage: () => this.#getContextUsageFn(),
 			compact: instructionsOrOptions => this.#compactFn(instructionsOrOptions),
 			getAsyncJobSnapshot: () => this.#getAsyncJobSnapshotFn(),
 			hasUI: this.hasUI(),
+			agentKind: this.agentKind,
 			cwd: this.cwd,
 			sessionManager: this.sessionManager,
 			modelRegistry: this.modelRegistry,
@@ -1194,7 +1223,7 @@ export class ExtensionRunner {
 			setTimeout: (callback, ms, ...args) => this.#managedTimers.setTimeout(callback, ms, ...args),
 			clearTimer: timer => this.#managedTimers.clear(timer),
 			invokeTool:
-				delegation !== undefined && this.hasNativeTool(delegation.toolName)
+				delegation !== undefined && (delegation.originKey !== undefined || this.hasNativeTool(delegation.toolName))
 					? (params, options) =>
 							this.invokeNativeTool(delegation.toolName, params, {
 								// Inherit the wrapper's own channels so a bare `ctx.invokeTool(params)` aborts
@@ -1203,7 +1232,7 @@ export class ExtensionRunner {
 								onUpdate: options?.onUpdate ?? delegation.onUpdate,
 								depth: (delegation.depth ?? 0) + 1,
 								callerContext: delegation.context,
-			agentKind: this.agentKind,
+								originKey: delegation.originKey,
 							})
 					: undefined,
 		};
@@ -1237,17 +1266,19 @@ export class ExtensionRunner {
 	}
 
 	createCommandContext(): ExtensionCommandContext {
-		return {
-			...this.createContext(),
+		return Object.assign(this.createContext(), {
 			getContextUsage: () => this.#getContextUsageFn(),
 			waitForIdle: () => this.#waitForIdleFn(),
-			newSession: options => this.#newSessionHandler(options),
-			branch: entryId => this.#branchHandler(entryId),
-			navigateTree: (targetId, options) => this.#navigateTreeHandler(targetId, options),
-			switchSession: sessionPath => this.#switchSessionHandler(sessionPath),
+			newSession: (options: Parameters<ExtensionCommandContext["newSession"]>[0]) =>
+				this.#newSessionHandler(options),
+			branch: (entryId: string) => this.#branchHandler(entryId),
+			navigateTree: (targetId: string, options: Parameters<ExtensionCommandContext["navigateTree"]>[1]) =>
+				this.#navigateTreeHandler(targetId, options),
+			switchSession: (sessionPath: string) => this.#switchSessionHandler(sessionPath),
 			reload: () => this.#reloadHandler(),
-			compact: instructionsOrOptions => this.#compactFn(instructionsOrOptions),
-		};
+			compact: (instructionsOrOptions: Parameters<ExtensionCommandContext["compact"]>[0]) =>
+				this.#compactFn(instructionsOrOptions),
+		});
 	}
 
 	#isSessionBeforeEvent(event: RunnerEmitEvent): event is SessionBeforeEvent {

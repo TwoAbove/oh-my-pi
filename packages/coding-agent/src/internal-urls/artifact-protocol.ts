@@ -12,6 +12,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
+import { resolveArtifactMember } from "../session/artifacts";
 import { artifactsDirsFromRegistry } from "./registry-helpers";
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, UrlCompletion } from "./types";
 
@@ -38,6 +39,13 @@ function parseArtifactId(url: InternalUrl): string {
 /** Resolve an `artifact://` URL to its backing file without reading artifact bytes. */
 export async function resolveArtifactFile(url: InternalUrl, context?: ResolveContext): Promise<ResolvedArtifactFile> {
 	const id = parseArtifactId(url);
+	const member = decodeURIComponent(url.rawPathname ?? url.pathname).replace(/^\//, "");
+	if (
+		member &&
+		(member.split("/").some(segment => !segment || segment === "." || segment === "..") || /[\\\0]/.test(member))
+	) {
+		throw new Error("Invalid artifact member path");
+	}
 
 	// Artifact ids are per-session counters; in multi-session hosts the same
 	// id exists in several dirs. Pin resolution to the calling session's
@@ -67,13 +75,17 @@ export async function resolveArtifactFile(url: InternalUrl, context?: ResolveCon
 			if (isEnoent(err)) continue;
 			throw err;
 		}
-		const match = files.find(f => f.startsWith(`${id}.`));
-		if (match) {
-			foundPath = path.join(dir, match);
-			break;
+		for (const file of files) {
+			if (!file.startsWith(`${id}.`) || !file.endsWith(".log")) continue;
+			const candidate = path.join(dir, file);
+			if ((await fs.lstat(candidate)).isFile()) {
+				foundPath = candidate;
+				break;
+			}
 		}
+		if (foundPath) break;
 		for (const f of files) {
-			const m = f.match(/^(\d+)\./);
+			const m = f.match(/^(\d+)\..*\.log$/);
 			if (m) availableIds.add(m[1]);
 		}
 	}
@@ -86,6 +98,11 @@ export async function resolveArtifactFile(url: InternalUrl, context?: ResolveCon
 		const sorted = [...availableIds].sort((a, b) => Number(a) - Number(b));
 		const availableStr = sorted.length > 0 ? sorted.join(", ") : "none";
 		throw new Error(`Artifact ${id} not found. Available: ${availableStr}`);
+	}
+	if (member) {
+		const assetsPath = foundPath.replace(/\.log$/, ".assets");
+		if ((await fs.lstat(assetsPath)).isSymbolicLink()) throw new Error("Artifact bundle cannot be a symlink");
+		foundPath = await resolveArtifactMember(assetsPath, member);
 	}
 
 	const stat = await Bun.file(foundPath).stat();
@@ -142,7 +159,7 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 				throw err;
 			}
 			for (const f of files) {
-				const m = f.match(/^(\d+)\./);
+				const m = f.match(/^(\d+)\..*\.log$/);
 				if (m) ids.add(m[1]!);
 			}
 		}

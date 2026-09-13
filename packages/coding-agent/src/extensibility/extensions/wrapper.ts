@@ -11,6 +11,7 @@ import type {
 import type { ComputerSafetyCheck, ImageContent, Static, TextContent, TSchema } from "@oh-my-pi/pi-ai";
 import { sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../../config/settings";
+import { getMCPToolOriginKey } from "../../mcp";
 import type { Theme } from "../../modes/theme/theme";
 import {
 	type ApprovalMode,
@@ -86,6 +87,8 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 			onUpdate,
 			this.runner.createContext(undefined, {
 				toolName: this.registeredTool.definition.name,
+				originKey: getMCPToolOriginKey(this.registeredTool.definition),
+				toolCallId,
 				context,
 				signal,
 				onUpdate,

@@ -1,7 +1,7 @@
 Drive real Chromium tabs from JavaScript or Python Eval with the global `browser` object.
 
 <instruction>
-- `await tab.extract("markdown" | "text")` saves the complete readable document and returns `{ artifact, characters, bytes }`. Read the `artifact://` URI by range; extraction fails rather than losing content if storage is unavailable. The inner `tab.extract()` inside `tab.run` returns raw text for custom processing; NEVER return the whole document from `run`.
+- Direct `await tab.extract("markdown" | "text")` saves the complete readable document and returns `{ artifact, characters, bytes }`; retained tabs additionally return `url` and `capturedAt`. Markdown references the bundle root; text references `/page.txt`. Read the `artifact://` URI by range; persistence failure fails extraction rather than losing content. Inner `await tab.extract()` inside `tab.run` returns raw text (and retains when enabled); NEVER return the whole document from `run`.
 - With no explicit `app`, configured relay, CDP, and cmux modes precede headless Chromium and may attach to personal browser contexts.
 - Static content? Use `read`. Use `browser` for JavaScript execution, authenticated sessions, and interactive actions.
 - JavaScript: `await browser.open(options)` returns a `BrowserTab`; `browser.tab(name)` returns an existing handle; `await browser.close(options)` releases tabs.
@@ -10,7 +10,7 @@ Drive real Chromium tabs from JavaScript or Python Eval with the global `browser
 - `close` options: `name`, `all`, `kill`, `timeout`.
 - Direct tab helpers:
   - Navigation: `url`, `title`, `goto`.
-  - Inspection: `observe`, `ariaSnapshot`, `screenshot`, `extract`.
+  - Inspection: `observe`, `ariaSnapshot`, `screenshot`, `extract`; direct `await tab.view()` reads the latest retained reference or `null` without recapture. Inner `tab.view()` inside `tab.run` is synchronous.
   - Interaction: `click`, `type`, `fill`, `press`, `scroll`, `drag`, `scrollIntoView`, `select`, `uploadFile`.
   - Waiting: `waitFor`, `waitForSelector`, `waitForUrl`.
   - Page execution: `evaluate`. `tab.evaluate(string)` evaluates the string as a page-global expression; top-level `return` is invalid. Pass a function or invoke an IIFE string to use `return`.
@@ -23,6 +23,9 @@ Drive real Chromium tabs from JavaScript or Python Eval with the global `browser
 - Navigation and re-renders invalidate observed ids and refs. Re-observe, then act in the same cell.
 - Use `tab.select` for `<select>` elements; `tab.fill` does not support them.
 - Raw request interception lasts only for the current `tab.run`.
+- `browser.retainViews` defaults `false`. When enabled, native inspections (`observe`, `ariaSnapshot`, `extract`, `screenshot`) save immutable view bundles only for OMP-owned headless/visible tabs, never personal relay/CDP tabs. Saved references survive tab close/worker recycling within session artifact storage, not global permanent storage.
+- `artifact://<id>` reads saved Markdown; `/index.md`, `/page.txt` when available, `/page.mhtml`, `/index.html`, `/view.json`, and `/parts/...` address members. `/screenshot.png` exists only for an explicit screenshot inspection; semantic inspections do not require PNG. Read the manifest for available members, hashes, and warnings. MHTML preserves captured DOM/resources/frames/shadow DOM, not JS memory; PNG preserves visible pixels such as canvas. One explicit screenshot buffer supplies saved PNG and model display.
+- `/original.body` exists only when native CDP supplies real raw response bytes. Fast/completed/cached responses may be unavailable; the manifest warns while snapshot/Markdown remain saved. Never assume complete network capture: no refetch or re-encoding decoded text into pretend originals.
 
 Application modes:
 - `app.path`: spawn the specified browser or Electron executable.

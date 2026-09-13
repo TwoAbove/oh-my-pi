@@ -317,7 +317,7 @@ class BashInteractiveOverlayComponent implements Component {
 }
 
 export async function runInteractiveBashPty(
-	ui: NonNullable<AgentToolContext["ui"]>,
+	ui: Pick<NonNullable<AgentToolContext["ui"]>, "custom">,
 	options: {
 		command: string;
 		cwd: string;
@@ -326,6 +326,7 @@ export async function runInteractiveBashPty(
 		env?: Record<string, string>;
 		artifactPath?: string;
 		artifactId?: string;
+		outputMode?: AgentToolContext["outputMode"];
 	},
 ): Promise<BashInteractiveResult> {
 	const settings = await Settings.init();
@@ -336,6 +337,7 @@ export async function runInteractiveBashPty(
 	const sink = new OutputSink({
 		artifactPath: options.artifactPath,
 		artifactId: options.artifactId,
+		outputMode: options.outputMode,
 		headBytes: resolveOutputSinkHeadBytes(settings),
 		maxColumns: resolveOutputMaxColumns(settings),
 	});
@@ -417,7 +419,8 @@ export async function runInteractiveBashPty(
 							if (finished || err || !chunk) return;
 							component.appendOutput(chunk);
 							const clean = graphics.push(chunk);
-							if (clean) sink.push(clean.replace(/\r\n?/gu, "\n"));
+							if (clean)
+								sink.push(options.outputMode === "programmatic" ? clean : clean.replace(/\r\n?/gu, "\n"));
 							tui.requestRender();
 						},
 					)

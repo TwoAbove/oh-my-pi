@@ -1,4 +1,7 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { runInteractiveBashPty } from "@oh-my-pi/pi-coding-agent/tools/bash-interactive";
+import { PtySession } from "@oh-my-pi/pi-natives";
 import { BashExecutionComponent } from "@oh-my-pi/pi-coding-agent/modes/components/bash-execution";
 import { getThemeByName, setThemeInstance } from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import type { TUI } from "@oh-my-pi/pi-tui";
@@ -49,5 +52,37 @@ describe("BashExecutionComponent PTY rendering", () => {
 		const text = await renderUntil(component, t => t.includes("done"));
 		expect(text).toContain("100%");
 		expect(text).not.toContain("50%");
+	});
+
+	it("preserves PTY carriage returns and ANSI text for programmatic output", async () => {
+		const theme = await getThemeByName("dark");
+		if (!theme) throw new Error("Expected dark theme");
+		const chunks = ["\u001b[31m10%\r", "\n50%\r100%\u001b[0m\r\n"];
+		const settings = spyOn(Settings, "init").mockResolvedValue(Settings.isolated());
+		const start = spyOn(PtySession.prototype, "start").mockImplementation(async (_options, onChunk) => {
+			for (const chunk of chunks) onChunk!(null, chunk);
+			return { exitCode: 0, cancelled: false, timedOut: false };
+		});
+		const terminalUi = {
+			...ui,
+			terminal: { rows: 24, columns: 80 },
+		} as TUI;
+		try {
+			const result = await runInteractiveBashPty(
+				{
+					custom: factory => {
+						const completion = Promise.withResolvers<Parameters<Parameters<typeof factory>[3]>[0]>();
+						void factory(terminalUi, theme, {} as never, completion.resolve);
+						return completion.promise;
+					},
+				},
+				{ command: "progress", cwd: process.cwd(), outputMode: "programmatic" },
+			);
+			expect(result.output).toBe(chunks.join(""));
+			expect(result.truncated).toBe(false);
+		} finally {
+			start.mockRestore();
+			settings.mockRestore();
+		}
 	});
 });

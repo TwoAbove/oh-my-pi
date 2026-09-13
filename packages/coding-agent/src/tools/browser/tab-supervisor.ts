@@ -1,13 +1,14 @@
-import {
-	getProjectDir,
-	getPuppeteerDir,
-	logger,
-	postmortem,
-	Snowflake,
-	withTimeout,
-} from "@oh-my-pi/pi-utils";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { getProjectDir, getPuppeteerDir, logger, postmortem, Snowflake, withTimeout } from "@oh-my-pi/pi-utils";
 import type { CDPSession, Page, Target } from "puppeteer-core";
 import { callSessionTool } from "../../eval/js/tool-bridge";
+import {
+	allocateArtifactBundle,
+	type ArtifactBundleAllocation,
+	discardArtifactBundle,
+	publishArtifactBundle,
+} from "../../session/artifacts";
 import {
 	createWorkerHandle,
 	createWorkerSubprocess,
@@ -100,6 +101,7 @@ interface TabSessionBase<TBrowser extends BrowserHandle = BrowserHandle> {
 	 * tab live across turns is the creator's explicit decision.
 	 */
 	persist?: boolean;
+	retainViews?: boolean;
 	/** Wall-clock (`Date.now()`) last use: create, reuse, or run start. Drives idle-close. */
 	lastActivityAt: number;
 	/**
@@ -157,6 +159,7 @@ export interface AcquireTabOptions {
 	 * extend another session's tab lifetime.
 	 */
 	persist?: boolean;
+	retainViews?: boolean;
 }
 
 export interface AcquireTabResult {
@@ -178,6 +181,45 @@ export interface ReleaseTabOptions {
 }
 
 const tabs = new Map<string, TabSession>();
+interface RunViews {
+	controller: AbortController;
+	captures: Map<string, AbortController>;
+	bundles: Map<string, ArtifactBundleAllocation>;
+	operations: Set<Promise<void>>;
+	cleanup?: Promise<void>;
+	writerStopped?: Promise<void>;
+}
+const runViews = new WeakMap<PendingRun, RunViews>();
+
+function invalidateRunViews(pending: PendingRun): void {
+	runViews.get(pending)?.controller.abort();
+}
+
+function deferViewCleanupUntilWorkerStops(pendingRuns: readonly PendingRun[]): () => void {
+	const stopped = Promise.withResolvers<void>();
+	for (const pending of pendingRuns) {
+		const views = runViews.get(pending);
+		if (views) views.writerStopped = stopped.promise;
+	}
+	return () => stopped.resolve();
+}
+
+async function cleanupRetainedOriginals(targetId: string): Promise<void> {
+	await fs.rm(path.join(getPuppeteerDir(), "retained-originals", targetId), { recursive: true, force: true });
+}
+
+async function cleanupRunViews(pending: PendingRun): Promise<void> {
+	const views = runViews.get(pending);
+	if (!views) return;
+	views.controller.abort();
+	views.cleanup ??= (async () => {
+		await views.writerStopped;
+		await Promise.allSettled(views.operations);
+		await Promise.all([...views.bundles.values()].map(bundle => discardArtifactBundle(bundle)));
+		views.bundles.clear();
+	})();
+	await views.cleanup;
+}
 // Headless targets a worker created before dying during init (page-created).
 // A killed worker can't close its own page; the supervisor closes the
 // recorded target instead. A shared browser's other targets must never be
@@ -224,6 +266,22 @@ async function waitForTabCleanup<T>(
 
 export function getTab(name: string): TabSession | undefined {
 	return tabs.get(name);
+}
+
+export interface ManagedBrowserTabSnapshot {
+	readonly name: string;
+	readonly lastKnownUrl: string;
+}
+
+/** Detached snapshots of OMP-owned browser tabs; never expose live registry objects. */
+export function listManagedTabs(): readonly ManagedBrowserTabSnapshot[] {
+	const snapshots: ManagedBrowserTabSnapshot[] = [];
+	for (const [name, tab] of tabs) {
+		if (tab.browser.kind.kind === "headless" && tab.state !== "dead") {
+			snapshots.push({ name, lastKnownUrl: tab.info.url });
+		}
+	}
+	return snapshots;
 }
 
 export function acquireTab(name: string, browser: BrowserHandle, opts: AcquireTabOptions): Promise<AcquireTabResult> {
@@ -420,6 +478,7 @@ async function acquireTabImpl(
 		dialogPolicy: opts.dialogs,
 		kindTag: browser.kind.kind,
 		activateForScreenshot: initPayload.mode === "headless" || initPayload.activateForScreenshot !== false,
+		retainViews: initPayload.retainViews,
 		ownerSessionId: opts.ownerSessionId,
 		persist: opts.persist ?? false,
 		lastActivityAt: Date.now(),
@@ -636,12 +695,15 @@ async function runInTabWithSnapshot(
 		}
 	}
 	const abort = (): void => {
+		invalidateRunViews(pending);
 		safeSend(tab, { type: "abort", id });
 		for (const ctrl of pending.toolCalls.values()) ctrl.abort(opts.signal?.reason);
 	};
-	if (opts.signal?.aborted) abort();
-	else opts.signal?.addEventListener("abort", abort, { once: true });
 	try {
+		// Cancellation can arrive while resuming a frozen tab. Never send abort
+		// before run: the worker has no active run to cancel at that point.
+		if (opts.signal?.aborted) throw new ToolAbortError();
+		opts.signal?.addEventListener("abort", abort, { once: true });
 		tab.worker.send({
 			type: "run",
 			id,
@@ -686,6 +748,7 @@ async function runInTabWithSnapshot(
 	} finally {
 		opts.signal?.removeEventListener("abort", abort);
 		tab.pending.delete(id);
+		await cleanupRunViews(pending);
 		// Completion is use too: a run outlasting the idle timeout must
 		// not look stale to the sweep right after it finishes.
 		tab.lastActivityAt = Date.now();
@@ -753,7 +816,10 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 	const wasAlive = tab.state === "alive";
 	tab.state = "dead";
 	const closeError = postmortem.markExpectedCleanupError(new ToolError(`Tab ${JSON.stringify(name)} was closed`));
+	const closingRuns = [...tab.pending.values()];
+	const workerStopped = deferViewCleanupUntilWorkerStops(closingRuns);
 	for (const [id, pending] of tab.pending) {
+		invalidateRunViews(pending);
 		if (tab.backend === "worker") {
 			try {
 				tab.worker.send({ type: "abort", id, expectedCleanup: true });
@@ -821,6 +887,13 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 	tab.detachWorker?.();
 	tab.detachWorker = undefined;
 	await tab.worker.terminate().catch(() => undefined);
+	workerStopped();
+	try {
+		await Promise.all(closingRuns.map(cleanupRunViews));
+		if (tab.retainViews) await cleanupRetainedOriginals(tab.targetId);
+	} catch (error) {
+		cleanupError = error;
+	}
 	if (forced && tab.kindTag === "headless") {
 		try {
 			await waitForTabCleanup(
@@ -1200,6 +1273,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 			emulateViewport: browser.kind.headless,
 			viewport: opts.viewport,
 			dialogs: opts.dialogs,
+			retainViews: opts.retainViews === true,
 			url: opts.url,
 			waitUntil: opts.waitUntil,
 			timeoutMs: opts.timeoutMs,
@@ -1232,6 +1306,7 @@ function handleTabMessage(tab: WorkerTabSession, msg: WorkerOutbound): void {
 	if (msg.type === "result") {
 		const pending = tab.pending.get(msg.id);
 		if (!pending) return;
+		invalidateRunViews(pending);
 		tab.pending.delete(msg.id);
 		if (msg.ok) {
 			pending.resolve(msg.payload);
@@ -1248,7 +1323,91 @@ function handleTabMessage(tab: WorkerTabSession, msg: WorkerOutbound): void {
 		void dispatchToolCall(tab, msg);
 		return;
 	}
+	if (msg.type === "view-cancel") {
+		const pending = tab.pending.get(msg.runId);
+		if (pending) runViews.get(pending)?.captures.get(msg.captureId)?.abort();
+		return;
+	}
+	if (msg.type === "view-call") {
+		const pending = tab.pending.get(msg.runId);
+		const operation = dispatchViewCall(tab, msg);
+		const views = pending && runViews.get(pending);
+		views?.operations.add(operation);
+		void operation.finally(() => views?.operations.delete(operation));
+		return;
+	}
 	if (msg.type === "log") logWorkerMessage(msg);
+}
+
+async function dispatchViewCall(
+	tab: WorkerTabSession,
+	msg: Extract<WorkerOutbound, { type: "view-call" }>,
+): Promise<void> {
+	const worker = tab.worker;
+	const pending = tab.pending.get(msg.runId);
+	const reply = (value: Extract<WorkerInbound, { type: "tool-reply" }>["reply"]): void => {
+		if (tab.worker === worker) safeSend(tab, { type: "tool-reply", id: msg.id, reply: value });
+	};
+	try {
+		if (!tab.retainViews || !pending?.session.allocateOutputArtifact) {
+			throw new ToolError("No active retained-view run");
+		}
+		let views = runViews.get(pending);
+		if (!views) {
+			views = { controller: new AbortController(), captures: new Map(), bundles: new Map(), operations: new Set() };
+			runViews.set(pending, views);
+		}
+		let capture = views.captures.get(msg.captureId);
+		if (!capture) {
+			capture = new AbortController();
+			views.captures.set(msg.captureId, capture);
+		}
+		const assertActive = (): void => {
+			if (
+				tab.state !== "alive" ||
+				tab.worker !== worker ||
+				tab.pending.get(msg.runId) !== pending ||
+				pending.signal?.aborted ||
+				views.controller.signal.aborted ||
+				capture.signal.aborted ||
+				(msg.deadlineAt !== undefined && Date.now() >= msg.deadlineAt)
+			)
+				throw new ToolAbortError("Browser view run is no longer active");
+		};
+		assertActive();
+		if (msg.action === "allocate") {
+			const allocation = await pending.session.allocateOutputArtifact("browser-view");
+			assertActive();
+			if (!allocation.id || !allocation.path) throw new ToolError("Browser view artifact storage is unavailable");
+			const bundle = await allocateArtifactBundle({ id: allocation.id, path: allocation.path });
+			views.bundles.set(bundle.id, bundle);
+			assertActive();
+			reply({ ok: true, value: bundle });
+			return;
+		}
+		const bundle = msg.bundleId && views.bundles.get(msg.bundleId);
+		if (!bundle) throw new ToolError("Browser view bundle does not belong to this run");
+		// Claim before awaiting so duplicate publish/discard requests cannot race.
+		views.bundles.delete(bundle.id);
+		try {
+			if (msg.action === "publish") {
+				await publishArtifactBundle(
+					bundle,
+					"index.md",
+					AbortSignal.any([capture.signal, views.controller.signal, ...(pending.signal ? [pending.signal] : [])]),
+					msg.deadlineAt,
+				);
+			} else {
+				await discardArtifactBundle(bundle);
+			}
+		} catch (error) {
+			views.bundles.set(bundle.id, bundle);
+			throw error;
+		}
+		reply({ ok: true, value: undefined });
+	} catch (error) {
+		reply({ ok: false, error: toErrorPayload(error) });
+	}
 }
 
 async function dispatchToolCall(
@@ -1315,10 +1474,14 @@ function toErrorPayload(error: unknown): RunErrorPayload {
 async function recycleTimedOutWorkerTab(tab: WorkerTabSession, timeoutMs: number): Promise<void> {
 	// Carry process startup and readiness through one recycle deadline.
 	const startedAt = performance.now();
+	for (const pending of tab.pending.values()) {
+		invalidateRunViews(pending);
+	}
 	const oldWorker = tab.worker;
 	tab.detachWorker?.();
 	tab.detachWorker = undefined;
 	await oldWorker.terminate().catch(() => undefined);
+	await Promise.all([...tab.pending.values()].map(cleanupRunViews));
 	const browserWSEndpoint = tab.browser.browser.wsEndpoint();
 	if (!browserWSEndpoint) throw new ToolError("Browser websocket endpoint is unavailable");
 	const payload: WorkerInitPayload = {
@@ -1332,6 +1495,7 @@ async function recycleTimedOutWorkerTab(tab: WorkerTabSession, timeoutMs: number
 		recover: true,
 		timeoutMs,
 		activateForScreenshot: tab.activateForScreenshot,
+		retainViews: tab.retainViews,
 	};
 	const worker = spawnTabWorker();
 	const monitor = createWorkerMonitor(worker);
@@ -1359,7 +1523,12 @@ async function forceKillTab(name: string, reason: string): Promise<void> {
 	killedTabs.set(name, reason);
 	tab.state = "dead";
 	const error = postmortem.markExpectedCleanupError(new ToolError(reason));
-	for (const pending of tab.pending.values()) pending.reject(error);
+	const closingRuns = [...tab.pending.values()];
+	const workerStopped = deferViewCleanupUntilWorkerStops(closingRuns);
+	for (const pending of closingRuns) {
+		invalidateRunViews(pending);
+		pending.reject(error);
+	}
 	tab.pending.clear();
 	if (tab.backend === "cmux") {
 		await releaseBrowser(tab.browser, { kill: false });
@@ -1370,6 +1539,13 @@ async function forceKillTab(name: string, reason: string): Promise<void> {
 	tab.detachWorker = undefined;
 	let cleanupError: unknown;
 	await tab.worker.terminate().catch(() => undefined);
+	workerStopped();
+	try {
+		await Promise.all(closingRuns.map(cleanupRunViews));
+		if (tab.retainViews) await cleanupRetainedOriginals(tab.targetId);
+	} catch (error) {
+		cleanupError = error;
+	}
 	if (tab.kindTag === "headless") {
 		try {
 			await closeOrphanTarget(tab);
@@ -1430,6 +1606,12 @@ function closeAbandonedWorkerPage(browser: PuppeteerBrowserHandle, worker: Worke
 	const targetId = workerPageTargets.get(worker);
 	workerPageTargets.delete(worker);
 	if (!targetId) return;
+	void cleanupRetainedOriginals(targetId).catch(error => {
+		logger.warn("Failed to remove abandoned browser originals", {
+			targetId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	});
 	// The close outlives its caller, and every caller here may go on to release
 	// the last browser reference — `closeTargetById` yields before it looks the
 	// target up, so a disconnect in that gap turns the lookup into a caught
@@ -1486,6 +1668,13 @@ function errorFromPayload(payload: RunErrorPayload): Error {
 				? new ToolError(payload.message)
 				: new Error(payload.message);
 	error.name = payload.name;
+	if (payload.views) {
+		Object.assign(error, { views: payload.views });
+		error.message = payload.message;
+		for (const view of payload.views) {
+			if (!error.message.includes(view.artifact)) error.message += `\nRetained browser view: ${view.artifact}`;
+		}
+	}
 	if (payload.stack) error.stack = payload.stack;
 	return error;
 }

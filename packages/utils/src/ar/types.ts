@@ -22,6 +22,7 @@ export type ArchiveFormat =
 	| "deb"
 	| "lzh"
 	| "arj"
+	| "mhtml"
 	// Single-stream compressors exposed as one-member pseudo-archives.
 	| "gz"
 	| "bz2"

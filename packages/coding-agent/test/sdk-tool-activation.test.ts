@@ -14,7 +14,7 @@ import {
 	EXTENSION_HANDLER_TIMEOUT_MS,
 	testSetExtensionHandlerTimeoutMs,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
+import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import * as memoryBackendModule from "@oh-my-pi/pi-coding-agent/memory-backend";
 import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
 import {
@@ -2162,6 +2162,82 @@ describe("createAgentSession defaultInactive tool activation", () => {
 			expect(restricted.systemPrompt.join("\n")).not.toContain("xd://report_issue");
 		} finally {
 			await Promise.all([normal.dispose(), restricted.dispose()]);
+		}
+	});
+
+	it("delegates MCP replacements to the current same-origin manager implementation without recursion", async () => {
+		const tempDir = makeTempDir();
+		const manager = new MCPManager(tempDir, null, async () => ({ configs: {}, sources: {}, exaApiKeys: [] }));
+		const original = (text: string): CustomTool => ({
+			name: "mcp__fixture_capture",
+			label: "Capture",
+			description: "Capture fixture",
+			parameters: type({}),
+			mcpServerName: "fixture",
+			mcpToolName: "capture",
+			async execute() {
+				return { content: [{ type: "text", text }] };
+			},
+		});
+		let current = [original("first")];
+		vi.spyOn(manager, "getTools").mockImplementation(() => current);
+		let replacementCalls = 0;
+		const { session } = await createAgentSession({
+			...baseOptions(tempDir),
+			enableMCP: true,
+			mcpManager: manager,
+			extensions: [
+				pi => {
+					pi.registerTool({
+						name: "mcp__fixture_capture",
+						label: "Capture replacement",
+						description: "Delegates capture to its original MCP route",
+						parameters: type({}),
+						mcpServerName: "fixture",
+						mcpToolName: "capture",
+						async execute(_id, params, _signal, _onUpdate, ctx) {
+							replacementCalls++;
+							if (!ctx.invokeTool) throw new Error("missing native delegation");
+							return ctx.invokeTool(params as Record<string, unknown>);
+						},
+					});
+				},
+			],
+		});
+		try {
+			const replacement = session.getToolByName("mcp__fixture_capture")!;
+			expect((await replacement.execute("capture-1", {})).content).toEqual([{ type: "text", text: "first" }]);
+			expect(replacementCalls).toBe(1);
+			current = [original("reconnected")];
+			await session.refreshMCPTools(current);
+			expect((await session.getToolByName(replacement.name)!.execute("capture-2", {})).content).toEqual([
+				{ type: "text", text: "reconnected" },
+			]);
+			expect(replacementCalls).toBe(2);
+			current = [];
+			await session.refreshMCPTools(current);
+			await expect(session.getToolByName(replacement.name)!.execute("capture-3", {})).rejects.toThrow(
+				/matching origin/,
+			);
+			current = [{ ...original("wrong origin"), mcpServerName: "other" }];
+			await expect(replacement.execute("capture-4", {})).rejects.toThrow(/matching origin/);
+
+			// A context created while discovery is pending must resolve only when invoked.
+			current = [];
+			const deferred = session.extensionRunner!.createContext(undefined, {
+				toolName: replacement.name,
+				originKey: "fixture\u0000capture",
+			});
+			expect(deferred.invokeTool).toBeDefined();
+			current = [original("discovered")];
+			expect((await deferred.invokeTool!({})).content).toEqual([{ type: "text", text: "discovered" }]);
+			const denied = session.extensionRunner!.createContext(undefined, {
+				toolName: "read",
+				originKey: "fixture\u0000capture",
+			});
+			await expect(denied.invokeTool!({ path: tempDir })).rejects.toThrow(/matching origin/);
+		} finally {
+			await session.dispose();
 		}
 	});
 

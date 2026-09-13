@@ -906,6 +906,7 @@ async function wrappedExecute(
 
 	try {
 		let result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, context);
+		if (context?.outputMode === "programmatic") return result;
 
 		// Spill large results to artifact, truncate to tail
 		result = await spillLargeResultToArtifact(result, this.name, context);

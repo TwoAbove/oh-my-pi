@@ -1,12 +1,18 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { createTestToolContext } from "../helpers/tool-context";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude, persistBrowserOutputArtifact } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import {
+	createBrowserPrelude,
+	createExtensionBrowser,
+	persistBrowserOutputArtifact,
+} from "@oh-my-pi/pi-coding-agent/tools/browser";
 import * as tabSupervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 
 function makeSession(settings = Settings.isolated({ "browser.enabled": true })): ToolSession {
 	return {
@@ -19,6 +25,30 @@ function makeSession(settings = Settings.isolated({ "browser.enabled": true })):
 }
 
 describe("browser prelude", () => {
+	it("preserves full extraction values and displayed text for programmatic callers", async () => {
+		const text = `start\n${"é".repeat(100_000)}\nEND_SENTINEL`;
+		const run = spyOn(tabSupervisor, "runInTab").mockResolvedValue({
+			displays: [{ type: "text", text }],
+			returnValue: text,
+			screenshots: [],
+		});
+		const session = makeSession();
+		try {
+			const result = await createBrowserPrelude(session).invoke(
+				{ action: "call", name: "docs", chain: [{ method: "extract", args: ["text"] }] },
+				{
+					session,
+					toolCallId: "programmatic-extract",
+					context: createTestToolContext({ outputMode: "programmatic" }),
+				},
+			);
+			expect(result.details).toMatchObject({ value: text });
+			expect(result.content).toEqual([{ type: "text", text }]);
+		} finally {
+			run.mockRestore();
+		}
+	});
+
 	it("returns an artifact for direct extraction while retaining raw text for in-tab processing", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "browser-extract-"));
 		const artifactPath = path.join(tempDir, "full.txt");
@@ -86,6 +116,27 @@ describe("browser prelude", () => {
 		} finally {
 			await fs.rm(tempDir, { recursive: true, force: true });
 		}
+	});
+
+	it("denies extension browser operations when the live capability is disabled", async () => {
+		const session = makeSession();
+		const browser = createExtensionBrowser(session, { toolCallId: "extension-browser-disabled" });
+		session.settings.override("browser.enabled", false);
+		expect(() => browser.list()).toThrow(/disabled/);
+		await expect(browser.open({ name: "disabled" })).rejects.toThrow(/disabled/);
+		await expect(browser.run("disabled", { code: "return 1;" })).rejects.toThrow(/disabled/);
+		await expect(browser.close("disabled")).rejects.toThrow(/disabled/);
+	});
+
+	it("rejects an already-cancelled extension acquisition before creating a tab", async () => {
+		const session = makeSession();
+		const browser = createExtensionBrowser(session, {
+			toolCallId: "extension-browser-cancelled",
+			signal: AbortSignal.abort(),
+		});
+		const name = `cancelled-${crypto.randomUUID()}`;
+		await expect(browser.open({ name })).rejects.toBeInstanceOf(ToolAbortError);
+		expect(browser.list().some(tab => tab.name === name)).toBe(false);
 	});
 
 	it("tracks the live browser capability setting", () => {

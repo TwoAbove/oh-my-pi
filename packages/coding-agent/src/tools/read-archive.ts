@@ -1,3 +1,6 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { TextContent } from "@oh-my-pi/pi-ai";
 import {
@@ -8,6 +11,7 @@ import {
 } from "@oh-my-pi/pi-utils/ar";
 import type { ToolSession } from "../sdk";
 import { truncateHead } from "../session/streaming-output";
+import { CONVERTIBLE_EXTENSIONS } from "../utils/markit";
 import { applyListLimit } from "./list-limit";
 import { resolveReadPath } from "./path-utils";
 import type { ReadToolDetails } from "./read";
@@ -24,7 +28,6 @@ import {
 	type SuffixMatchCache,
 } from "./read-path-resolution";
 import { isMultiRange, type ParsedSelector, parseSel, resolveTailSelector, selToOffsetLimit } from "./read-selector";
-import { formatBytes } from "./render-utils";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
 
@@ -86,13 +89,14 @@ async function readArchiveDirectory(
 	sel: ParsedSelector,
 	details: ReadToolDetails,
 	signal?: AbortSignal,
+	outputMode?: "model" | "programmatic",
 ): Promise<AgentToolResult<ReadToolDetails>> {
 	const DEFAULT_LIMIT = 500;
 	const allEntries = archive.listDirectory(subPath);
 	// Selectors address entries with line semantics: `a.zip:dir:50` starts the
 	// listing at the 50th entry, `a.zip:dir:-20` lists the last 20.
 	const { offset, limit } = selToOffsetLimit(resolveTailSelector(sel, allEntries.length));
-	const effectiveLimit = limit ?? DEFAULT_LIMIT;
+	const effectiveLimit = limit ?? (outputMode === "programmatic" ? allEntries.length : DEFAULT_LIMIT);
 	const entries = offset !== undefined && offset > 1 ? allEntries.slice(offset - 1) : allEntries;
 
 	const listLimit = applyListLimit(entries, { limit: effectiveLimit });
@@ -106,7 +110,10 @@ async function readArchiveDirectory(
 
 	const output = results.length > 0 ? results.join("\n") : "(empty archive directory)";
 	const text = prependSuffixResolutionNotice(output, details.suffixResolution);
-	const truncation = truncateHead(text, { maxLines: Number.MAX_SAFE_INTEGER });
+	const truncation = truncateHead(text, {
+		maxLines: Number.MAX_SAFE_INTEGER,
+		maxBytes: outputMode === "programmatic" ? Number.MAX_SAFE_INTEGER : undefined,
+	});
 	const directoryDetails: ReadToolDetails = { ...details, isDirectory: true };
 	const resultBuilder = toolResult<ReadToolDetails>(directoryDetails).text(truncation.content);
 	resultBuilder.sourcePath(archivePath).limits({ resultLimit: limitMeta.resultLimit?.reached });
@@ -122,7 +129,11 @@ export async function readArchive(
 	readPath: string,
 	parsedSel: ParsedSelector,
 	resolvedArchivePath: ResolvedArchiveReadPath,
-	signal?: AbortSignal,
+	signal: AbortSignal | undefined,
+	readNativeFile: (absolutePath: string, sourcePath: string) => Promise<AgentToolResult<ReadToolDetails>>,
+	question?: string,
+	sourceArchivePath = resolvedArchivePath.absolutePath,
+	options: { outputMode?: "model" | "programmatic" } = {},
 ): Promise<AgentToolResult<ReadToolDetails>> {
 	throwIfAborted(signal);
 	const archive = await openArchive(resolvedArchivePath.absolutePath);
@@ -156,32 +167,45 @@ export async function readArchive(
 	}
 
 	if (node.isDirectory) {
+		if (question !== undefined) throw new ToolError("Image questions require an image archive member");
 		if (isMultiRange(sel)) {
 			throw new ToolError("Multi-range line selectors are not supported for archive directory listings.");
 		}
-		return readArchiveDirectory(archive, resolvedArchivePath.absolutePath, archiveSubPath, sel, details, signal);
+		return readArchiveDirectory(archive, sourceArchivePath, archiveSubPath, sel, details, signal, options.outputMode);
 	}
 
 	const entry = await archive.readFile(archiveSubPath);
 	const text = decodeUtf8Text(entry.bytes);
-	if (text === null) {
-		return toolResult<ReadToolDetails>(details)
-			.text(
-				prependSuffixResolutionNotice(
-					`[Cannot read binary archive entry '${entry.path}' (${formatBytes(entry.size)})]`,
-					resolvedArchivePath.suffixResolution,
-				),
-			)
-			.sourcePath(resolvedArchivePath.absolutePath)
-			.done();
+	const sourceMemberPath = sourceArchivePath.startsWith("artifact://")
+		? entry.path.split("/").map(encodeURIComponent).join("/")
+		: entry.path;
+	const sourcePath = `${sourceArchivePath}:${sourceMemberPath}`;
+	details.resolvedPath = sourcePath;
+	const extension = path.extname(entry.path).toLowerCase();
+	if (text === null || CONVERTIBLE_EXTENSIONS.has(extension) || sel.kind === "image" || question !== undefined) {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-archive-read-"));
+		const memberPath = path.join(directory, path.basename(entry.path));
+		try {
+			await fs.writeFile(memberPath, entry.bytes);
+			const result = await readNativeFile(memberPath, sourcePath);
+			result.details = {
+				...result.details,
+				resolvedPath: sourcePath,
+				meta: { ...result.details?.meta, source: { type: "path", value: sourcePath } },
+			};
+			return result;
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true });
+		}
 	}
 
 	// Archive members are immutable: there is no edit path for bytes inside
 	// an archive, and a hashline tag keyed to the archive file would invite
 	// (and fail) edits while clobbering sibling members' snapshots.
 	const result = buildInMemorySelectorResult(session, text, sel, {
+		outputMode: options.outputMode,
 		details,
-		sourcePath: resolvedArchivePath.absolutePath,
+		sourcePath,
 		entityLabel: "archive entry",
 		immutable: true,
 	});

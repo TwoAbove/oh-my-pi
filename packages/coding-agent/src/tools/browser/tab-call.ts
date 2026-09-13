@@ -16,6 +16,7 @@ export const TAB_VALUE_METHODS: readonly string[] = [
 	"ariaSnapshot",
 	"screenshot",
 	"extract",
+	"view",
 	"click",
 	"type",
 	"fill",

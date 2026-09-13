@@ -4677,6 +4677,18 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"browser.retainViews": {
+		type: "boolean",
+		default: false,
+		ui: {
+			tab: "tools",
+			group: "Grep & Browser",
+			label: "Retain Browser Views",
+			description:
+				"Save inspected OMP-owned browser views, original responses, media and readable content as session artifacts.",
+		},
+	},
+
 	"browser.cmux": {
 		type: "boolean",
 		default: true,

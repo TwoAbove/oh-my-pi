@@ -6,6 +6,7 @@ import { executeInVmContext, type JsDisplayOutput } from "./context-manager";
 import type { JsStatusEvent } from "./shared/types";
 
 export interface JsExecutorOptions {
+	outputMode?: "model" | "programmatic";
 	cwd?: string;
 	timeoutMs?: number;
 	deadlineMs?: number;
@@ -77,6 +78,7 @@ function formatJsTimeoutAnnotation(timeoutMs: number | undefined): string {
 export async function executeJs(code: string, options: JsExecutorOptions): Promise<JsResult> {
 	const displayOutputs: JsDisplayOutput[] = [];
 	const outputSink = new OutputSink({
+		outputMode: options.outputMode,
 		artifactPath: options.artifactPath,
 		artifactId: options.artifactId,
 		spillThreshold: DEFAULT_MAX_BYTES,

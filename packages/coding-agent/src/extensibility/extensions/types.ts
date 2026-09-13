@@ -78,6 +78,17 @@ import type {
 	WriteToolInput,
 } from "../../tools";
 import type { ApprovalMode } from "../../tools/approval";
+import type { ExtensionBrowser } from "../../tools/browser";
+export type {
+	BrowserViewFile,
+	BrowserViewManifest,
+	BrowserViewReference,
+	ExtensionBrowser,
+	ExtensionBrowserOpenOptions,
+	ExtensionBrowserRunOptions,
+	ManagedBrowserTabSnapshot,
+	ResolvedBrowserView,
+} from "../../tools/browser";
 import type { FileDeleteFallbackHandler, FileWriteFallbackHandler } from "../../tools/file-write-fallback";
 import type { EventBus } from "../../utils/event-bus";
 import type {
@@ -455,6 +466,8 @@ export type ExtensionMode = "tui" | "rpc" | "json" | "print";
 export interface ExtensionContext {
 	/** Native session lineage; independent of display name and UI availability. */
 	readonly agentKind: "main" | "sub";
+	/** Session-owned browser automation, bound to the current tool call and abort signal. */
+	readonly browser: ExtensionBrowser;
 	/** UI methods for user interaction */
 	ui: ExtensionUIContext;
 	/** Current run mode. Use `"tui"` to guard terminal-only UI such as custom components. */
@@ -518,15 +531,13 @@ export interface ExtensionContext {
 	/** Clear a timer scheduled via {@link setInterval} or {@link setTimeout}. */
 	clearTimer(timer: Timer): void;
 	/**
-	 * Run the NATIVE built-in implementation of the tool this handler re-registered, with `params`,
-	 * and return its result. Lets a tool that re-registers a built-in (e.g. wrapping `write` to add
-	 * logging or a policy check) delegate to the original instead of reimplementing it — the native
-	 * tool performs its own side effects and internal bookkeeping.
-	 *
-	 * Delegation is same-tool only: it invokes the built-in of the SAME name as the registering tool,
-	 * never an arbitrary target, so it cannot escalate past the approval already granted for this
-	 * call. Present only when a native built-in of that name exists (undefined otherwise, e.g. for a
-	 * net-new tool that shadows no built-in). Recursion is depth-guarded per call chain.
+	 * Run the original implementation of the tool this handler re-registered.
+	 * Delegation is same-name only and inherits the caller's approval and execution channels.
+	 * MCP tools additionally require the identical server/tool origin and resolve the current
+	 * manager implementation at invocation, including after deferred discovery or reconnect.
+	 * MCP contexts expose this before discovery and reject if that origin is unavailable;
+	 * they never fall back to built-ins. Non-MCP contexts expose it only for native built-ins.
+	 * Recursion is depth-guarded per call chain.
 	 */
 	invokeTool?<TDetails = unknown>(
 		params: Record<string, unknown>,

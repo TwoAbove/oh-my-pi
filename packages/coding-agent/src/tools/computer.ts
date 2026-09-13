@@ -169,7 +169,7 @@ async function invokeComputer(
 		case "run":
 		case "call":
 			if (lifetime.isClosed()) throw new ToolError("Computer session is closed");
-			return await runComputer(session, controller, params, context.signal);
+			return await runComputer(session, controller, params, context.signal, context.context?.outputMode);
 		case "capabilities": {
 			const capabilities = lifetime.isClosed() ? undefined : await controller.capabilities();
 			throwIfAborted(context.signal);
@@ -213,6 +213,7 @@ async function runComputer(
 	controller: ComputerController,
 	params: ComputerRunParams | ComputerCallParams,
 	signal?: AbortSignal,
+	outputMode?: NonNullable<EvalPreludeContext["context"]>["outputMode"],
 ): Promise<AgentToolResult<unknown>> {
 	const code = resolveComputerRunCode(params);
 	// Direct inspection calls run read-only so the desktop guard backs the read approval tier.
@@ -248,9 +249,12 @@ async function runComputer(
 		.filter((content): content is { type: "text"; text: string } => content.type === "text")
 		.map(content => content.text)
 		.join("\n");
-	const cappedText = await enforceInlineByteCap(text, {
-		saveArtifact: full => saveComputerOutputArtifact(session, full),
-	});
+	const cappedText =
+		outputMode === "programmatic"
+			? text
+			: await enforceInlineByteCap(text, {
+					saveArtifact: full => saveComputerOutputArtifact(session, full),
+				});
 	const content: AgentToolResult<ComputerPreludeDetails>["content"] = [];
 	if (cappedText) content.push({ type: "text", text: cappedText });
 	for (const image of run.displays) {

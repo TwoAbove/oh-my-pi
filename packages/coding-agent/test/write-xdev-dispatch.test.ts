@@ -4,13 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
 import * as themeModule from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import { ToolChoiceQueue } from "@oh-my-pi/pi-coding-agent/session/tool-choice-queue";
 import { createTools, type Tool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { requiresApproval, resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { githubToolRenderer } from "@oh-my-pi/pi-coding-agent/tools/gh-renderer";
 import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { WriteTool, writeToolRenderer } from "@oh-my-pi/pi-coding-agent/tools/write";
 import {
 	listXdevTools,
@@ -24,6 +25,7 @@ import {
 	xdevEntries,
 } from "@oh-my-pi/pi-coding-agent/tools/xdev";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { createTestToolContext } from "./helpers/tool-context";
 
 // xdev mounting is default-on: discoverable tools like ast_edit unmount into
 // xd://, and a plain `write xd://ast_edit` dispatches them. These guard the
@@ -32,12 +34,14 @@ import { removeWithRetries } from "@oh-my-pi/pi-utils";
 // xd:// write, in both the executor (approval + execute) and the streaming
 // renderer (surfacing as the error text inside a generic Write frame).
 function xdevSession(cwd: string, overrides: Partial<ToolSession> = {}): ToolSession {
+	const context = createTestToolContext();
 	return {
 		cwd,
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({}),
+		settings: context.settings,
+		getToolContext: () => context,
 		...overrides,
 	};
 }
@@ -52,6 +56,37 @@ function createTestXdevState(tools: Tool[], builtInNames: Iterable<string> = too
 }
 
 describe("read and write route xd:// device URLs", () => {
+	it("preserves large JSON through bridge, write, and wrapped device dispatch", async () => {
+		const records = Array.from({ length: 5000 }, (_, id) => ({ id, text: "完整 payload ".repeat(8) }));
+		const text = JSON.stringify(records);
+		const device = wrapToolWithMetaNotice({
+			name: "records",
+			label: "Records",
+			description: "Fixture records",
+			parameters: type({}),
+			approval: () => "read" as const,
+			async execute() {
+				return { content: [{ type: "text" as const, text }] };
+			},
+		});
+		const session = xdevSession(process.cwd(), {
+			xdev: createTestXdevState([device]),
+		});
+		const write = wrapToolWithMetaNotice(new WriteTool(session));
+		session.getToolByName = name => (name === "write" ? (write as unknown as AgentTool) : undefined);
+		const result = await callSessionTool("write", { path: "xd://records", content: "{}" }, { session });
+		if (
+			typeof result !== "object" ||
+			!("text" in result) ||
+			typeof result.text !== "string" ||
+			!("details" in result)
+		) {
+			throw new Error("Expected xdev result");
+		}
+		expect(JSON.parse(result.text)).toEqual(records);
+		expect(result.details).toMatchObject({ xdev: { tool: "records", mode: "execute", tier: "read" } });
+	});
+
 	it("lists, documents, and dispatches an ast_edit device", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "write-xdev-"));
 		try {

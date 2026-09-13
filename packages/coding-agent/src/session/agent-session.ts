@@ -6673,13 +6673,16 @@ export class AgentSession {
 		}
 
 		return {
+			get browser(): ExtensionCommandContext["browser"] {
+				throw new Error("Extension browser is unavailable: this session has no bound extension runner");
+			},
 			ui: noOpUIContext,
 			mode: "print",
 			hasUI: false,
+			agentKind: this.#agentKind,
 			cwd: this.sessionManager.getCwd(),
 			sessionManager: this.sessionManager,
 			modelRegistry: this.#modelRegistry,
-			agentKind: this.#agentKind,
 			isProjectTrusted: () => true,
 
 			model: this.model ?? undefined,

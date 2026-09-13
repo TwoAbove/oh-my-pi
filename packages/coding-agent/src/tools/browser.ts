@@ -28,12 +28,16 @@ import {
 	cancelIdleCloseForOwner,
 	dropHeadlessTabs,
 	getTab,
+	listManagedTabs,
+	type ManagedBrowserTabSnapshot,
 	releaseAllTabs,
 	releaseIdleTabsForOwner,
 	releaseTab,
 	runInTab,
 } from "./browser/tab-supervisor";
 import { renderTabCall } from "./browser/tab-call";
+import { resolveBrowserView } from "./browser/view";
+import type { BrowserViewReference, ResolvedBrowserView } from "./browser/view-types";
 import { resolveToCwd } from "./path-utils";
 import { renderFunctionRun } from "./run-code";
 import { ToolAbortError, ToolError, throwIfAborted } from "./tool-errors";
@@ -51,6 +55,109 @@ export {
 } from "./browser/readable";
 export { DEFAULT_RELAY_URL, type RelayKind, resolveRelayKind } from "./browser/relay/kind";
 export type { Observation, ObservationEntry } from "./browser/tab-protocol";
+export type { ManagedBrowserTabSnapshot } from "./browser/tab-supervisor";
+export type {
+	BrowserViewFile,
+	BrowserViewManifest,
+	BrowserViewReference,
+	ResolvedBrowserView,
+} from "./browser/view-types";
+
+export interface ExtensionBrowserOpenOptions {
+	name: string;
+	url?: string;
+	timeout?: number;
+	wait_until?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
+}
+
+export interface ExtensionBrowserRunOptions {
+	code?: string;
+	fn?: string;
+	args?: unknown[];
+	timeout?: number;
+}
+
+/** Session-bound access to isolated OMP-owned tabs, never attached user browsers. */
+export interface ExtensionBrowser {
+	list(): readonly ManagedBrowserTabSnapshot[];
+	open(options: ExtensionBrowserOpenOptions): Promise<{ name: string; url: string; created: boolean }>;
+	run<T = unknown>(name: string, options: ExtensionBrowserRunOptions): Promise<T>;
+	close(name: string): Promise<void>;
+	/** Resolve a retained view even after its browser tab has closed. */
+	resolveView(reference: string): Promise<ResolvedBrowserView>;
+}
+
+export function createExtensionBrowser(
+	session: ToolSession,
+	context: { signal?: AbortSignal; toolCallId: string },
+): ExtensionBrowser {
+	const checkEnabled = (): void => {
+		if (!session.settings.get("browser.enabled")) throw new ToolError("Browser capability is disabled");
+	};
+	const requireManaged = (name: string): void => {
+		checkEnabled();
+		const tab = getTab(name);
+		if (!tab || tab.browser.kind.kind !== "headless" || tab.state === "dead") {
+			throw new ToolError(`Tab ${JSON.stringify(name)} is not an isolated managed browser tab`);
+		}
+	};
+	return {
+		resolveView: reference => resolveBrowserView(session, reference, context.signal),
+		list() {
+			checkEnabled();
+			return listManagedTabs();
+		},
+		async open({ name, url, timeout, wait_until }) {
+			checkEnabled();
+			const result = await invokeBrowser(
+				session,
+				{
+					action: "open",
+					name,
+					...(url === undefined ? {} : { url }),
+					...(timeout === undefined ? {} : { timeout }),
+					...(wait_until === undefined ? {} : { wait_until }),
+				},
+				{ session, ...context },
+				true,
+			);
+			const details = result.details as BrowserPreludeDetails;
+			return { name, url: details.url!, created: details.created! };
+		},
+		async run<T>(name: string, { code, fn, args, timeout }: ExtensionBrowserRunOptions): Promise<T> {
+			requireManaged(name);
+			const result = await invokeBrowser(
+				session,
+				{
+					action: "run",
+					name,
+					...(code === undefined ? {} : { code }),
+					...(fn === undefined ? {} : { fn }),
+					...(args === undefined ? {} : { args }),
+					...(timeout === undefined ? {} : { timeout }),
+				},
+				{ session, ...context },
+				true,
+			);
+			return (result.details as BrowserPreludeDetails).value as T;
+		},
+		async close(name) {
+			checkEnabled();
+			const tab = getTab(name);
+			if (tab && tab.browser.kind.kind !== "headless") {
+				throw new ToolError(`Tab ${JSON.stringify(name)} is not an isolated managed browser tab`);
+			}
+			if (tab?.state === "dead") return;
+			// Cleanup must survive cancellation of the custom tool that acquired the tab.
+			await invokeBrowser(
+				session,
+				{ action: "close", name, timeout: 5 },
+				{ session, toolCallId: context.toolCallId, signal: AbortSignal.timeout(5_000) },
+				true,
+			);
+		},
+	};
+}
 
 const DEFAULT_TAB_NAME = "main";
 const BROWSER_RUN_SCOPE: readonly string[] = ["tab", "page", "browser", "wait", "assert"];
@@ -99,9 +206,11 @@ interface BrowserPreludeDetails {
 	action: "open" | "close" | "run" | "call";
 	name: string;
 	url?: string;
+	created?: boolean;
 	browser?: BrowserKindTag;
 	viewport?: { width: number; height: number; deviceScaleFactor?: number };
 	screenshots?: ScreenshotResult[];
+	views?: BrowserViewReference[];
 	value?: unknown;
 }
 
@@ -191,6 +300,7 @@ async function invokeBrowser(
 	session: ToolSession,
 	parameters: unknown,
 	context: EvalPreludeContext,
+	isolatedManaged = false,
 ): Promise<AgentToolResult<unknown>> {
 	const parsed = browserSchema(parameters);
 	if (parsed instanceof type.errors) {
@@ -206,12 +316,21 @@ async function invokeBrowser(
 
 		switch (parsed.action) {
 			case "open":
-				return await openBrowser(session, name, parsed, details, timeoutMs, context.signal);
+				return await openBrowser(session, name, parsed, details, timeoutMs, context.signal, isolatedManaged);
 			case "close":
 				return await closeBrowser(name, parsed, details, timeoutMs, context.signal);
 			case "run":
 			case "call":
-				return await runBrowser(session, name, parsed, details, timeoutMs, context.signal);
+				return await runBrowser(
+					session,
+					name,
+					parsed,
+					details,
+					timeoutMs,
+					context.signal,
+					isolatedManaged,
+					context.context?.outputMode,
+				);
 		}
 	} catch (error) {
 		if (error instanceof ToolAbortError) throw error;
@@ -229,8 +348,11 @@ async function openBrowser(
 	details: BrowserPreludeDetails,
 	timeoutMs: number,
 	signal?: AbortSignal,
+	isolatedManaged = false,
 ): Promise<AgentToolResult<unknown>> {
-	const kind = resolveBrowserKind(params, session);
+	const kind: BrowserKind = isolatedManaged
+		? { kind: "headless", headless: session.settings.get("browser.headless") }
+		: resolveBrowserKind(params, session);
 	details.browser = kind.kind;
 
 	// If a tab with this name already exists on a different browser kind, fail fast — caller must close first.
@@ -296,6 +418,7 @@ async function openBrowser(
 					dialogs: params.dialogs,
 					signal: openSignal,
 					ownerSessionId: session.getSessionId?.() ?? undefined,
+					retainViews: kind.kind === "headless" && session.settings.get("browser.retainViews"),
 					// Omitted stays undefined: creation defaults it to false
 					// while reuse by the owner leaves a set value alone.
 					persist: params.persist,
@@ -320,6 +443,7 @@ async function openBrowser(
 		const url = tab.info.url;
 		const title = tab.info.title ?? "";
 		details.url = url;
+		details.created = result.created;
 		details.viewport = tab.info.viewport;
 		const verb = result.created ? "Opened" : "Reused";
 		const lines = [
@@ -375,15 +499,23 @@ async function runBrowser(
 	details: BrowserPreludeDetails,
 	timeoutMs: number,
 	signal?: AbortSignal,
+	structuredOnly = false,
+	outputMode?: NonNullable<EvalPreludeContext["context"]>["outputMode"],
 ): Promise<AgentToolResult<unknown>> {
-	const code = resolveBrowserRunCode(params);
 	const tab = getTab(name);
+	const directExtraction =
+		params.action === "call" && params.chain?.length === 1 && params.chain[0].method === "extract";
+	const retainedExtraction = directExtraction && tab?.retainViews && outputMode !== "programmatic";
+	const generatedCode = resolveBrowserRunCode(params);
+	const code = retainedExtraction
+		? `${generatedCode.replace(/^return /, "")}\nreturn await tab.view();`
+		: generatedCode;
 	if (tab) {
 		details.browser = tab.browser.kind.kind;
 		details.url = tab.info.url;
 	}
 
-	const { displays, returnValue, screenshots } = await runInTab(name, {
+	const { displays, returnValue, screenshots, views } = await runInTab(name, {
 		code,
 		timeoutMs,
 		signal,
@@ -391,20 +523,24 @@ async function runBrowser(
 	});
 
 	if (screenshots.length) details.screenshots = screenshots;
+	if (views?.length) details.views = views;
 
 	if (returnValue !== undefined) details.value = returnValue;
+	if (structuredOnly) return toolResult(details).done();
 	// Direct extraction keeps the complete document out of Eval's inline output.
 	// The inner tab API remains available for code that needs to process the text.
-	if (params.action === "call" && params.chain?.length === 1 && params.chain[0].method === "extract") {
+	if (directExtraction && !retainedExtraction) {
 		if (typeof returnValue !== "string") {
 			throw new ToolError("Browser extraction returned no readable content.");
 		}
-		const artifactId = await persistBrowserOutputArtifact(session, returnValue, "browser-extract");
-		details.value = {
-			artifact: `artifact://${artifactId}`,
-			characters: returnValue.length,
-			bytes: Buffer.byteLength(returnValue, "utf-8"),
-		};
+		if (outputMode !== "programmatic") {
+			const artifactId = await persistBrowserOutputArtifact(session, returnValue, "browser-extract");
+			details.value = {
+				artifact: `artifact://${artifactId}`,
+				characters: returnValue.length,
+				bytes: Buffer.byteLength(returnValue, "utf-8"),
+			};
+		}
 	}
 	const content = [...displays];
 	const textOnly = content
@@ -415,9 +551,12 @@ async function runBrowser(
 	// tens of KB (large JSON returns, dumped observations). Cap the combined
 	// text inline; the full text stays recoverable via the artifact footer
 	// when allocation succeeds.
-	const cappedText = await enforceInlineByteCap(textOnly, {
-		saveArtifact: full => persistBrowserOutputArtifact(session, full),
-	});
+	const cappedText =
+		outputMode === "programmatic"
+			? textOnly
+			: await enforceInlineByteCap(textOnly, {
+					saveArtifact: full => persistBrowserOutputArtifact(session, full),
+				});
 	const nonText = content.filter(part => part.type !== "text");
 	if (cappedText.length === 0) return toolResult(details).content(nonText).done();
 	return toolResult(details)

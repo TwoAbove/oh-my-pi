@@ -56,6 +56,7 @@ export interface PythonToolInvokeOptions {
 }
 
 export interface PythonExecutorOptions {
+	outputMode?: "model" | "programmatic";
 	/** Working directory for command execution */
 	cwd?: string;
 	/** Timeout in milliseconds */

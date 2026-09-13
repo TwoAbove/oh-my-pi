@@ -197,6 +197,9 @@ class _RunnerState:
 _CURRENT_RID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "omp_current_rid", default=None
 )
+_PROGRAMMATIC_OUTPUT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "omp_programmatic_output", default=False
+)
 _CURRENT_DISPLAYED_MATPLOTLIB_FIGURE_IDS: contextvars.ContextVar[set[int] | None] = (
     contextvars.ContextVar(
         "omp_displayed_matplotlib_figure_ids",
@@ -470,6 +473,10 @@ class _ShellOutputLimiter:
         self._at_line_start = True
 
     def write(self, text: str) -> None:
+        if _PROGRAMMATIC_OUTPUT.get():
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            return
         if not text or self._truncated:
             return
         limited = _take_prefix_by_lines(text, self._remaining_lines)
@@ -533,6 +540,9 @@ class _BoundedTextCapture:
         self._parts: list[str] = []
 
     def add(self, text: str) -> None:
+        if _PROGRAMMATIC_OUTPUT.get():
+            self._parts.append(text)
+            return
         if self._remaining_bytes <= 0 or self._remaining_lines <= 0:
             return
         line_limited = _take_prefix_by_lines(text, self._remaining_lines)
@@ -1295,6 +1305,7 @@ def _handle_tool_request(req: dict) -> None:
 async def _handle_request_async(req: dict) -> None:
     rid = str(req.get("id"))
     token = _CURRENT_RID.set(rid)
+    output_mode_token = _PROGRAMMATIC_OUTPUT.set(req.get("outputMode") == "programmatic")
     displayed_matplotlib_token = _CURRENT_DISPLAYED_MATPLOTLIB_FIGURE_IDS.set(set())
     _STATE.capture_rid = rid
     _STATE.user_ns["__omp_run_id__"] = rid
@@ -1370,6 +1381,7 @@ async def _handle_request_async(req: dict) -> None:
             _STATE.capture_rid = None
         _flush_stream_proxies(rid)
         _CURRENT_RID.reset(token)
+        _PROGRAMMATIC_OUTPUT.reset(output_mode_token)
         _CURRENT_DISPLAYED_MATPLOTLIB_FIGURE_IDS.reset(displayed_matplotlib_token)
 
 

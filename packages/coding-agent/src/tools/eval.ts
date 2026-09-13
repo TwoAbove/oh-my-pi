@@ -86,8 +86,8 @@ const evalCellCommonFields = {
 
 /**
  * Per-call input: a single cell. State persists within a language across
- * separate eval calls and across tool calls, so each call is one logical step
- * and later calls reuse what earlier ones defined. This static schema carries
+ * calls in the same session, not across Task children. Each call is one logical
+ * step and later calls reuse earlier definitions. This static schema carries
  * the full language union for typing; {@link buildEvalSchema} narrows the wire
  * copy per session so disabled backends are never advertised to the model.
  */
@@ -125,14 +125,14 @@ export type EvalProxyExecutor = (params: EvalToolParams, signal?: AbortSignal) =
 /** Cap per `display()` value sent back to the model. */
 const MAX_DISPLAY_TEXT_BYTES = 8000;
 
-function formatDisplayJsonForText(value: unknown): string {
+function formatDisplayJsonForText(value: unknown, outputMode?: AgentToolContext["outputMode"]): string {
 	let text: string;
 	try {
 		text = JSON.stringify(value, null, 2) ?? String(value);
 	} catch {
 		text = String(value);
 	}
-	if (text.length > MAX_DISPLAY_TEXT_BYTES) {
+	if (outputMode !== "programmatic" && text.length > MAX_DISPLAY_TEXT_BYTES) {
 		text = `${text.slice(0, MAX_DISPLAY_TEXT_BYTES)}\n[…${text.length - MAX_DISPLAY_TEXT_BYTES}ch elided…]`;
 	}
 	return text;
@@ -143,13 +143,16 @@ function formatDisplayJsonForText(value: unknown): string {
  * separately as ImageContent so the model can actually inspect them; this helper
  * intentionally does not touch images.
  */
-function formatDisplayOutputsForText(outputs: EvalDisplayOutput[]): string {
+function formatDisplayOutputsForText(
+	outputs: EvalDisplayOutput[],
+	outputMode?: AgentToolContext["outputMode"],
+): string {
 	const chunks: string[] = [];
 	let displayIndex = 0;
 	for (const output of outputs) {
 		if (output.type !== "json") continue;
 		displayIndex++;
-		chunks.push(`display[${displayIndex}]:\n${formatDisplayJsonForText(output.data)}`);
+		chunks.push(`display[${displayIndex}]:\n${formatDisplayJsonForText(output.data, outputMode)}`);
 	}
 	return chunks.join("\n\n");
 }
@@ -447,6 +450,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				signal: runSignal,
 				sessionAbortController,
 				emitUpdate,
+				outputMode: ctx?.outputMode,
 			});
 			return session.trackEvalExecution?.(execution, sessionAbortController) ?? execution;
 		};
@@ -613,6 +617,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 		signal: AbortSignal | undefined;
 		sessionAbortController: AbortController;
 		emitUpdate?: (text: string, details: EvalToolDetails) => void;
+		outputMode?: AgentToolContext["outputMode"];
 	}): Promise<AgentToolResult<EvalToolDetails | undefined>> {
 		const { session, cells, languages, notice, excludeWebP, signal, sessionAbortController, emitUpdate } = options;
 		let outputSink: OutputSink | undefined;
@@ -691,6 +696,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			outputSink = new OutputSink({
 				artifactPath,
 				artifactId,
+				outputMode: options.outputMode,
 				headBytes: resolveOutputSinkHeadBytes(session.settings),
 				maxColumns: resolveOutputMaxColumns(session.settings),
 				onChunk: chunk => {
@@ -747,6 +753,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 						kernelOwnerId,
 						signal: combinedSignal,
 						session,
+						outputMode: options.outputMode,
 						idleTimeoutMs,
 						reset: cell.reset,
 						onChunk: chunk => {
@@ -815,9 +822,9 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 					}
 				}
 
-				const stdoutTrimmed = result.output.trim();
+				const stdoutTrimmed = options.outputMode === "programmatic" ? result.output : result.output.trim();
 				const imageText = cellImageNotes.join("\n");
-				const displayText = formatDisplayOutputsForText(cellDisplayOutputs);
+				const displayText = formatDisplayOutputsForText(cellDisplayOutputs, options.outputMode);
 				const visibleDisplayText =
 					displayText && imageText ? `${displayText}\n\n${imageText}` : displayText || imageText;
 				const cellOutput =
@@ -893,10 +900,12 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			const combinedOutput = cellOutputs.join("\n\n");
 			const hasImages = images.length > 0;
 			const outputText =
-				combinedOutput ||
-				(hasImages
-					? `(displayed ${images.length} image${images.length === 1 ? "" : "s"}; no text output)`
-					: "(no output)");
+				options.outputMode === "programmatic"
+					? combinedOutput
+					: combinedOutput ||
+						(hasImages
+							? `(displayed ${images.length} image${images.length === 1 ? "" : "s"}; no text output)`
+							: "(no output)");
 			const summaryForMeta = await summarizeFinal(combinedOutput, finalizeOutput);
 
 			const details: EvalToolDetails = {

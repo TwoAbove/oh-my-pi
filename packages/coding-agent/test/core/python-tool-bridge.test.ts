@@ -9,6 +9,7 @@ import {
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { $which, isRecord } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { createTestToolContext } from "../helpers/tool-context";
 
 interface FakeCall {
 	id: string;
@@ -31,7 +32,16 @@ function makeFakeTool(name: string, calls: FakeCall[], result: AgentToolResult):
 }
 
 function makeSession(tools: Map<string, AgentTool>): ToolSession {
-	return { getToolByName: (name: string) => tools.get(name) } as unknown as ToolSession;
+	const context = createTestToolContext();
+	return {
+		cwd: process.cwd(),
+		hasUI: false,
+		settings: context.settings,
+		getSessionFile: () => null,
+		getSessionSpawns: () => null,
+		getToolByName: name => tools.get(name),
+		getToolContext: () => context,
+	};
 }
 
 async function call(
@@ -186,7 +196,8 @@ asyncio.run(check_intent())
 	});
 
 	it("surfaces tool errors as ok=false with the error message", async () => {
-		const session = {
+		const session: ToolSession = {
+			...makeSession(new Map()),
 			getToolByName: () =>
 				({
 					name: "boom",
@@ -197,7 +208,7 @@ asyncio.run(check_intent())
 						throw new Error("kapow");
 					},
 				}) as unknown as AgentTool,
-		} as unknown as ToolSession;
+		};
 		const info = await ensurePyToolBridge();
 		const unregister = registerPyToolBridge("err-session", "run-err", { toolSession: session });
 		try {

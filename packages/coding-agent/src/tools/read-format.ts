@@ -302,6 +302,7 @@ export interface InMemoryTextOptions {
 	ignoreResultLimits?: boolean;
 	raw?: boolean;
 	immutable?: boolean;
+	outputMode?: "model" | "programmatic";
 }
 
 /**
@@ -342,7 +343,7 @@ export function buildInMemoryTextResult(
 	// User-requested 0-indexed range start. Lines BEFORE this are leading
 	// context (added below if offset is explicit).
 	const requestedStart = offset ? Math.max(0, offset - 1) : 0;
-	const ignoreResultLimits = options.ignoreResultLimits ?? false;
+	const ignoreResultLimits = options.outputMode === "programmatic" || (options.ignoreResultLimits ?? false);
 	const requestedEnd = limit !== undefined ? Math.min(requestedStart + limit, allLines.length) : allLines.length;
 	// Expand only on sides the user actually constrained: leading context
 	// when offset>1, trailing context when a finite limit was set. Raw mode
@@ -487,8 +488,8 @@ export function buildInMemoryTextResult(
 			outputText = formatText(selectedContent, startLineDisplay);
 		} else {
 			outputText = formatLineEntries(buildLineEntries(endLine), startLineDisplay);
+			outputText += `\n\n[${remaining} more lines in ${options.entityLabel}. Use :${nextOffset} to continue]`;
 		}
-		outputText += `\n\n[${remaining} more lines in ${options.entityLabel}. Use :${nextOffset} to continue]`;
 	} else {
 		if (options.raw === true) {
 			rawSeenLines = contiguousLineNumbers(startLineDisplay, endLine - startLine);

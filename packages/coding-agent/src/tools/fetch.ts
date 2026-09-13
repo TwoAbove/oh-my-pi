@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { type FetchImpl, getEnvApiKey, type ImageContent, type TextContent } from "@oh-my-pi/pi-ai";
 import { htmlToMarkdown, notebookToEditableText } from "@oh-my-pi/pi-natives";
 import { type Component, Text } from "@oh-my-pi/pi-tui";
@@ -13,7 +13,7 @@ import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { type Theme, theme } from "../modes/theme/theme";
 import type { ToolSession } from "../sdk";
 import type { AgentStorage } from "../session/agent-storage";
-import { DEFAULT_MAX_BYTES, truncateHead } from "../session/streaming-output";
+import { DEFAULT_MAX_BYTES, noTruncResult, truncateHead } from "../session/streaming-output";
 import { renderStatusLine, urlHyperlink } from "../tui";
 import { CachedOutputBlock, markFramedBlockComponent } from "../tui/output-block";
 import { webpExclusionForModel } from "../utils/image-loading";
@@ -23,7 +23,7 @@ import { ensureTool } from "../utils/tools-manager";
 import { findFirecrawlApiKey, scrapeWithFirecrawl } from "../web/firecrawl";
 import { extractWithParallel, findParallelApiKey, getParallelExtractContent } from "../web/parallel";
 import type { RenderResult, SpecialHandler } from "../web/scrapers/types";
-import { finalizeOutput, loadPage, looksLikeHtml, MAX_BYTES, MAX_OUTPUT_CHARS } from "../web/scrapers/types";
+import { finalizeOutput, loadPage, looksLikeHtml, MAX_BYTES } from "../web/scrapers/types";
 import { convertWithMarkit, fetchBinary } from "../web/scrapers/utils";
 import { findCredential } from "../web/search/providers/utils";
 import { applyListLimit } from "./list-limit";
@@ -514,7 +514,7 @@ function cleanFeedText(text: string): string {
 /**
  * Parse RSS/Atom feed to markdown
  */
-async function parseFeedToMarkdown(content: string, maxItems = 10): Promise<string> {
+async function parseFeedToMarkdown(content: string): Promise<string> {
 	const { parseHTML } = await import("@oh-my-pi/pi-utils/dom");
 	try {
 		const doc = parseHTML(content).document;
@@ -522,19 +522,19 @@ async function parseFeedToMarkdown(content: string, maxItems = 10): Promise<stri
 		// Try RSS
 		const channel = doc.querySelector("channel");
 		if (channel) {
-			const title = cleanFeedText(channel.querySelector("title")?.text || "RSS Feed");
-			const items = channel.querySelectorAll("item").slice(0, maxItems);
+			const title = cleanFeedText(channel.querySelector("title")?.textContent || "RSS Feed");
+			const items = channel.querySelectorAll("item");
 
 			let md = `# ${title}\n\n`;
 			for (const item of items) {
-				const itemTitle = cleanFeedText(item.querySelector("title")?.text || "Untitled");
-				const link = cleanFeedText(item.querySelector("link")?.text || "");
-				const pubDate = cleanFeedText(item.querySelector("pubDate")?.text || "");
-				const desc = cleanFeedText(item.querySelector("description")?.text || "");
+				const itemTitle = cleanFeedText(item.querySelector("title")?.textContent || "Untitled");
+				const link = cleanFeedText(item.querySelector("link")?.textContent || "");
+				const pubDate = cleanFeedText(item.querySelector("pubDate")?.textContent || "");
+				const desc = cleanFeedText(item.querySelector("description")?.textContent || "");
 
 				md += `## ${itemTitle}\n`;
 				if (pubDate) md += `*${pubDate}*\n\n`;
-				if (desc) md += `${desc.slice(0, 500)}${desc.length > 500 ? "..." : ""}\n\n`;
+				if (desc) md += `${desc}\n\n`;
 				if (link) md += `[Read more](${link})\n\n`;
 				md += "---\n\n";
 			}
@@ -544,21 +544,21 @@ async function parseFeedToMarkdown(content: string, maxItems = 10): Promise<stri
 		// Try Atom
 		const feed = doc.querySelector("feed");
 		if (feed) {
-			const title = cleanFeedText(feed.querySelector("title")?.text || "Atom Feed");
-			const entries = feed.querySelectorAll("entry").slice(0, maxItems);
+			const title = cleanFeedText(feed.querySelector("title")?.textContent || "Atom Feed");
+			const entries = feed.querySelectorAll("entry");
 
 			let md = `# ${title}\n\n`;
 			for (const entry of entries) {
-				const entryTitle = cleanFeedText(entry.querySelector("title")?.text || "Untitled");
+				const entryTitle = cleanFeedText(entry.querySelector("title")?.textContent || "Untitled");
 				const link = entry.querySelector("link")?.getAttribute("href") || "";
-				const updated = cleanFeedText(entry.querySelector("updated")?.text || "");
+				const updated = cleanFeedText(entry.querySelector("updated")?.textContent || "");
 				const summary = cleanFeedText(
-					entry.querySelector("summary")?.text || entry.querySelector("content")?.text || "",
+					entry.querySelector("summary")?.textContent || entry.querySelector("content")?.textContent || "",
 				);
 
 				md += `## ${entryTitle}\n`;
 				if (updated) md += `*${updated}*\n\n`;
-				if (summary) md += `${summary.slice(0, 500)}${summary.length > 500 ? "..." : ""}\n\n`;
+				if (summary) md += `${summary}\n\n`;
 				if (link) md += `[Read more](${link})\n\n`;
 				md += "---\n\n";
 			}
@@ -1142,7 +1142,9 @@ async function renderUrl(
 
 	const { finalUrl, content: rawContent } = response;
 	if (response.truncated) {
-		notes.push(`Response body exceeded ${formatBytes(MAX_BYTES)} and was cut mid-stream; content is incomplete`);
+		throw new ToolError(
+			`Failed to read ${finalUrl || url}: response body exceeded the acquisition limit (${formatBytes(MAX_BYTES)}); content is incomplete`,
+		);
 	}
 	const mime = normalizeMime(response.contentType);
 	const extHint = getExtensionHint(finalUrl);
@@ -1307,15 +1309,14 @@ async function renderUrl(
 	// HTML extraction) and returns the response body verbatim. Binary-oriented branches
 	// above already ran because raw isn't useful for binary payloads.
 	if (raw) {
-		const output = finalizeOutput(rawContent);
 		return {
 			url,
 			finalUrl,
 			contentType: mime,
 			method: "raw",
-			content: output.content,
+			content: rawContent,
 			fetchedAt,
-			truncated: output.truncated,
+			truncated: false,
 			notes,
 		};
 	}
@@ -1671,6 +1672,9 @@ export async function fetchReadUrl(
 		session.fetch,
 		webpExclusionForModel(session.getActiveModel?.()),
 	);
+	if (result.method === "failed") {
+		throw new ToolError(`Failed to read ${result.url}\n${buildUrlReadOutput(result, result.content)}`);
+	}
 	const output = buildUrlReadOutput(result, result.content);
 	const artifact = options?.ensureArtifact ? await persistReadUrlArtifact(session, output) : undefined;
 
@@ -1723,12 +1727,16 @@ export async function executeReadUrl(
 	session: ToolSession,
 	params: { path: string; raw?: boolean },
 	signal?: AbortSignal,
+	options?: Pick<AgentToolContext, "outputMode">,
 ): Promise<AgentToolResult<ReadUrlToolDetails>> {
 	let entry = await fetchReadUrl(session, params, signal);
-	const truncation = truncateHead(entry.output, {
-		maxBytes: DEFAULT_MAX_BYTES,
-		maxLines: FETCH_DEFAULT_MAX_LINES,
-	});
+	const truncation =
+		options?.outputMode === "programmatic"
+			? noTruncResult(entry.output)
+			: truncateHead(entry.output, {
+					maxBytes: DEFAULT_MAX_BYTES,
+					maxLines: FETCH_DEFAULT_MAX_LINES,
+				});
 	const needsArtifact = truncation.truncated;
 	if (needsArtifact && !entry.artifactId) {
 		entry = await ensureReadUrlArtifact(session, entry);
@@ -1747,17 +1755,6 @@ export async function executeReadUrl(
 	const resultBuilder = toolResult(details).content(contentBlocks).sourceUrl(details.finalUrl);
 	if (needsArtifact) {
 		resultBuilder.truncation(truncation, { direction: "head", artifactId: entry.artifactId });
-	} else if (entry.details.truncated) {
-		const outputLines = entry.output.split("\n").length;
-		const outputBytes = Buffer.byteLength(entry.output, "utf-8");
-		const totalBytes = Math.max(outputBytes + 1, MAX_OUTPUT_CHARS + 1);
-		const totalLines = outputLines + 1;
-		resultBuilder.truncationFromText(entry.output, {
-			direction: "tail",
-			totalLines,
-			totalBytes,
-			maxBytes: MAX_OUTPUT_CHARS,
-		});
 	}
 
 	return resultBuilder.done();

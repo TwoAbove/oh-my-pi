@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
+import { createTestToolContext } from "../helpers/tool-context";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import * as evalIndex from "@oh-my-pi/pi-coding-agent/eval";
 import * as pyKernel from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
@@ -177,5 +178,24 @@ describe("EvalTool display() text surfacing", () => {
 		const text = result.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
 		expect(text).toContain("ch elided");
 		expect(text.length).toBeLessThan(20000);
+	});
+
+	it("preserves oversized display values and stdout whitespace for programmatic callers", async () => {
+		const payload = { payload: "é".repeat(20000) };
+		const stdout = "  producer output\n\n";
+		vi.spyOn(evalIndex.jsBackend, "execute").mockResolvedValue(
+			baseResult({ output: stdout, displayOutputs: [{ type: "json", data: payload }] }) as never,
+		);
+		const result = await new EvalTool(makeSession()).execute(
+			"programmatic-display",
+			{ language: "js", code: "display(payload)" },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content).toEqual([
+			{ type: "text", text: `${stdout}\n\ndisplay[1]:\n${JSON.stringify(payload, null, 2)}` },
+		]);
+		expect(result.details?.jsonOutputs).toEqual([payload]);
 	});
 });

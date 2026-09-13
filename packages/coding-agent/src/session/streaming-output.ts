@@ -50,6 +50,8 @@ export interface OutputSummary {
 }
 
 export interface OutputSinkOptions {
+	/** Programmatic consumers receive complete producer text; absent means model presentation. */
+	outputMode?: "model" | "programmatic";
 	artifactPath?: string;
 	artifactId?: string;
 	/**
@@ -814,6 +816,7 @@ export class OutputSink {
 	readonly #onChunk?: (chunk: string) => void;
 	readonly #chunkThrottleMs: number;
 	readonly #maxColumns: number;
+	readonly #programmatic: boolean;
 
 	// Optional artifact-on-disk cap. When `#artifactMaxBytes > 0` the file sink
 	// owns a head budget + a rolling tail buffer; once the head is closed,
@@ -842,14 +845,15 @@ export class OutputSink {
 			artifactMaxBytes = ARTIFACT_DEFAULT_MAX_BYTES,
 			artifactHeadBytes = ARTIFACT_DEFAULT_HEAD_BYTES,
 		} = options ?? {};
+		this.#programmatic = options?.outputMode === "programmatic";
 		this.#artifactPath = artifactPath;
 		this.#artifactId = artifactId;
-		this.#spillThreshold = spillThreshold;
-		this.#headLimit = Math.max(0, Math.min(headBytes, Math.floor(spillThreshold / 2)));
-		this.#maxColumns = Math.max(0, maxColumns);
+		this.#spillThreshold = this.#programmatic ? Infinity : spillThreshold;
+		this.#headLimit = this.#programmatic ? 0 : Math.max(0, Math.min(headBytes, Math.floor(spillThreshold / 2)));
+		this.#maxColumns = this.#programmatic ? 0 : Math.max(0, maxColumns);
 		this.#onChunk = onChunk;
 		this.#chunkThrottleMs = chunkThrottleMs;
-		this.#artifactMaxBytes = Math.max(0, artifactMaxBytes);
+		this.#artifactMaxBytes = this.#programmatic ? 0 : Math.max(0, artifactMaxBytes);
 		this.#artifactHeadBudget = Math.max(0, Math.min(artifactHeadBytes, this.#artifactMaxBytes));
 		this.#artifactTailBudget = Math.max(0, this.#artifactMaxBytes - this.#artifactHeadBudget);
 	}
@@ -893,7 +897,11 @@ export class OutputSink {
 	 */
 	push(chunk: string): void {
 		if (this.#finalized) return;
-		chunk = sanitizeWithOptionalSixelPassthrough(chunk, text => sanitizeText(this.#normalizeCarriageReturns(text)));
+		if (!this.#programmatic) {
+			chunk = sanitizeWithOptionalSixelPassthrough(chunk, text =>
+				sanitizeText(this.#normalizeCarriageReturns(text)),
+			);
+		}
 
 		// Throttled onChunk: coalesce chunks arriving inside the throttle window.
 		// A timer flushes quiet tails at the throttle boundary; dump() catches a

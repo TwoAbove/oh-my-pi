@@ -1,5 +1,5 @@
-Run one step of code in a persistent kernel. State persists across calls and `task` subagents.
-{{#if spawns}}Eval `agent()` children use independent kernels.{{/if}}
+Run one step of code in a persistent kernel. State persists across calls in this session.
+`task` children{{#if spawns}}, Eval `agent()` children, and `workpool()` workers{{/if}} use independent JS/Python kernels: parent globals are not inherited. Share named `local://` files or artifacts{{#if evalTools}}, or explicitly expose parent-defined tools with `tools`{{/if}}; this is not filesystem or network sandboxing.
 
 Work incrementally: imports → define → test → use, each its own cell. Re-run setup ONLY after `reset`, kernel crash.
 {{#if spawns}}{{#if eagerDelegation}}Two or more independent items → named `workpool()` + `.push(…)`; poll outside eval with `hub wait` on the pool name. Handles + `wait()` are for dependency-coupled results.{{/if}}{{/if}}
@@ -18,7 +18,7 @@ write(path, content) → str
 env(key?=None, value?=None) → str | None | dict
 output(*ids, format?="raw", query?=None, offset?=None, limit?=None) → str | dict | list[dict]
 {{#if js}}await {{/if}}tool.<name>(args) → unknown
-    Invoke any session tool; `args` = its parameter object.{{#if py}} Async: `await tool.read({...})`.{{/if}}
+    Invoke any session tool; `args` = its parameter object. Programmatic calls receive complete requested text/data before model-facing clipping or artifact notices; explicit selectors/query limits still apply. Parse returned data, not printed previews.{{#if py}} Async: `await tool.read({...})`.{{/if}}
 completion(prompt, model?="default"|"smol"|"slow", system?=None, schema?=None) → CompletionHandle
     Oneshot, stateless (no history/tools); returns immediately. `.wait()` → str (parsed object with `schema`). `model`: "smol" fast | "default" session | "slow" most capable.
 {{#if spawns}}agent(prompt, agent?="{{spawnDefaultAgent}}", label?=None, schema?=None, schema{{#if js}}Mode{{else}}_mode{{/if}}?="permissive", isolated?=None, apply?=None, merge?=None{{#if evalTools}}, tools?=None{{/if}}) → AgentHandle

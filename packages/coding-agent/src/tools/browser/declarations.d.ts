@@ -226,6 +226,15 @@ interface BrowserAssert {
 	(condition: unknown, message?: string): asserts condition;
 }
 
+/** Immutable session artifact produced by a retained browser inspection. */
+interface BrowserViewReference {
+	artifact: string;
+	url: string;
+	capturedAt: string;
+	characters: number;
+	bytes: number;
+}
+
 /** Browser-tab helpers whose behavior is shared by direct and run-realm handles. */
 interface BrowserTabHelpers {
 	/** Return the current page title. */
@@ -299,6 +308,8 @@ interface BrowserElement {
 interface BrowserTabRealm extends BrowserTabHelpers {
 	/** Extract readable page content for in-tab processing. */
 	extract(format?: "text" | "markdown"): Promise<string>;
+	/** Return the last retained inspection without recapturing the page. */
+	view(): BrowserViewReference | null;
 	/** Managed-tab name. */
 	readonly name: string;
 	/** Raw Puppeteer page object. */
@@ -342,6 +353,8 @@ interface BrowserRunScope {
 interface BrowserTab extends BrowserTabHelpers {
 	/** Save complete readable content to a session artifact; fail if persistence is unavailable. */
 	extract(format?: "text" | "markdown"): Promise<{ artifact: string; characters: number; bytes: number }>;
+	/** Return the last retained inspection without recapturing the page. */
+	view(): Promise<BrowserViewReference | null>;
 	/** Immutable managed-tab name. */
 	readonly name: string;
 	/** Return the current page URL. */
