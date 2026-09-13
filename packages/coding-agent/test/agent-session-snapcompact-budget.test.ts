@@ -88,6 +88,7 @@ describe("AgentSession snapcompact frame-budget sizing", () => {
 		}
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

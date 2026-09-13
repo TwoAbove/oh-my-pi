@@ -66,6 +66,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -268,6 +269,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		const sessionManager = SessionManager.inMemory();
 		const owner = `${sessionManager.getSessionId()}-advisor`;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -323,6 +325,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -377,6 +380,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -432,6 +436,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -489,6 +494,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -530,6 +536,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		AsyncJobManager.setInstance(manager);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),

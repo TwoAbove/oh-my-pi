@@ -79,6 +79,7 @@ describe("issue #3656 /shake mid-stream preserves the in-flight assistant turn",
 		if (!model) throw new Error("Expected claude-sonnet-4-5 test model");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } }),
 			sessionManager: SessionManager.create(tempDir.path(), tempDir.path()),
 			settings: Settings.isolated(),

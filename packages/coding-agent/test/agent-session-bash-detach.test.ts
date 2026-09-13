@@ -185,6 +185,7 @@ describe("BashTool through AgentSession runs children in their own session (e2e)
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

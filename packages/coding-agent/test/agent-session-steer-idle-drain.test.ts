@@ -77,6 +77,7 @@ describe("AgentSession steer idle drain", () => {
 		});
 		const sessionManager = SessionManager.inMemory(tempDir.path());
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({}),
@@ -172,6 +173,7 @@ describe("AgentSession steer idle drain", () => {
 		});
 		const sessionManager = SessionManager.inMemory(tempDir.path());
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),

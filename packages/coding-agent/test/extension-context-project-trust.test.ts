@@ -9,6 +9,7 @@ describe("ExtensionContext project trust compatibility", () => {
 			"/project",
 			{ getCwd: () => "/project" } as never,
 			{} as never,
+			"main",
 		);
 
 		expect(runner.createContext().isProjectTrusted()).toBe(true);

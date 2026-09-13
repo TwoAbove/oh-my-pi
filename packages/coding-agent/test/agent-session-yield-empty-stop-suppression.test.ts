@@ -118,6 +118,7 @@ async function createHarness(
 	});
 
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

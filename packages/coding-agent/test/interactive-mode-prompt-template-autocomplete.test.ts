@@ -102,6 +102,7 @@ describe("InteractiveMode prompt-template autocomplete (#2462)", () => {
 		// next to the hoisted ModelRegistry/AuthStorage/temp-dir setup.
 		const manager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), `active-${Bun.nanoseconds()}`));
 		const created = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

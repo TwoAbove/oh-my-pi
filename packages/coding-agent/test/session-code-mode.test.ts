@@ -317,6 +317,7 @@ describe("Code Mode session reconciliation", () => {
 		const evalTool = evalOverride ?? { ...tool("eval"), supportsCodeModeTransport: () => settings.get("eval.js") };
 		const tools = [evalTool, tool("read"), ...extraTools];
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model: codeModel, systemPrompt: [], tools } }),
 			sessionManager: SessionManager.inMemory(),
 			settings,

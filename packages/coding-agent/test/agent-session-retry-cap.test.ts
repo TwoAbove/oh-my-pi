@@ -155,6 +155,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -240,6 +241,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -305,6 +307,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -372,6 +375,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -439,6 +443,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -512,6 +517,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -585,6 +591,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -707,6 +714,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -791,6 +799,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -873,6 +882,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -971,6 +981,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -1066,6 +1077,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -1158,6 +1170,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -1278,6 +1291,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -1359,6 +1373,7 @@ describe("AgentSession retry delay cap", () => {
 			settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -1456,6 +1471,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1542,6 +1558,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${exhaustedModel.provider}/${exhaustedModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1604,6 +1621,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1661,6 +1679,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1720,6 +1739,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1780,6 +1800,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1852,6 +1873,7 @@ describe("AgentSession retry delay cap", () => {
 		} as unknown as ExtensionRunner;
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1939,6 +1961,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2030,6 +2053,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2107,6 +2131,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2197,6 +2222,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("advisor", advisorSelector);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2284,6 +2310,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2350,6 +2377,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2511,6 +2539,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2648,6 +2677,7 @@ describe("AgentSession retry delay cap", () => {
 			});
 			settings.setModelRole("default", `${model.provider}/${model.id}`);
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -2772,6 +2802,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2891,6 +2922,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3013,6 +3045,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3132,6 +3165,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3256,6 +3290,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3336,6 +3371,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3391,6 +3427,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3449,6 +3486,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3506,6 +3544,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3555,6 +3594,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3614,6 +3654,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3718,6 +3759,7 @@ describe("AgentSession retry delay cap", () => {
 		});
 		settings.setModelRole("default", `${options.model.provider}/${options.model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3799,6 +3841,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

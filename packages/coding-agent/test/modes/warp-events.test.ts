@@ -84,6 +84,7 @@ function skillPromptStart(text: string, attribution: "user" | "agent" = "user"):
 
 function bridgeContext(sessionId = "session-123", cwd = process.cwd()): ExtensionContext {
 	return {
+		agentKind: "main",
 		sessionManager: {
 			getSessionId: () => sessionId,
 			getCwd: () => cwd,
@@ -665,6 +666,7 @@ describe("Warp CLI-agent events", () => {
 		const handlers = createHandlers();
 		let sessionId = "session-old";
 		const context = {
+			agentKind: "main",
 			sessionManager: {
 				getSessionId: () => sessionId,
 				getCwd: () => process.cwd(),
@@ -712,6 +714,7 @@ describe("Warp CLI-agent events", () => {
 		const handlers = createHandlers();
 		let sessionId = "session-old";
 		const context = {
+			agentKind: "main",
 			sessionManager: {
 				getSessionId: () => sessionId,
 				getCwd: () => process.cwd(),

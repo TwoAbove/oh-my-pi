@@ -65,6 +65,7 @@ describe("AgentSession.switchSession previous-context build", () => {
 			},
 		});
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),

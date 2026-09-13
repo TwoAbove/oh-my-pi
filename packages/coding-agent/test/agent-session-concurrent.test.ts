@@ -126,7 +126,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -235,6 +242,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			convertToLlm,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -284,7 +292,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -324,7 +339,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 		vi.spyOn(session.goalRuntime, "onAgentEnd").mockImplementation(() => {
 			settleReached.resolve();
 			return settleGate.promise;
@@ -382,11 +404,19 @@ describe("AgentSession concurrent prompt guard", () => {
 			tempDir,
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		const extensionErrors: string[] = [];
 		extensionRunner.onError(error => extensionErrors.push(error.error));
 
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		const promptPromise = session.prompt("First message");
 		await stopStarted.promise;
@@ -444,7 +474,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -473,7 +510,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -502,7 +546,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -538,7 +589,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 		session.setClientBridge({
 			capabilities: {},
 			deferAgentInitiatedTurns: true,
@@ -614,6 +672,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -646,6 +705,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -688,7 +748,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		const { promise: publicAgentEnd, resolve: onPublicAgentEnd } = Promise.withResolvers<void>();
 		session.subscribe(event => {
@@ -721,6 +788,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -893,6 +961,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -971,9 +1040,11 @@ describe("AgentSession TTSR resume gate", () => {
 			tempDir,
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -1047,6 +1118,7 @@ describe("AgentSession TTSR resume gate", () => {
 		});
 		await session.dispose();
 		session = new AgentSession({
+			agentKind: "main",
 			agent: ordinaryAgent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1151,7 +1223,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, ttsrManager });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry, ttsrManager });
 
 		await session.prompt("Write some Rust code");
 
@@ -1280,7 +1352,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, ttsrManager });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry, ttsrManager });
 
 		await session.prompt("Write some Rust code");
 
@@ -1347,7 +1419,7 @@ describe("AgentSession TTSR resume gate", () => {
 
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, ttsrManager });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry, ttsrManager });
 
 		await session.prompt("Write some Rust code");
 
@@ -1420,6 +1492,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -1526,6 +1599,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -1631,6 +1705,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -1765,6 +1840,7 @@ describe("AgentSession TTSR resume gate", () => {
 			});
 			const sessionManager = SessionManager.inMemory();
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager,
 				settings: Settings.isolated(),
@@ -1877,6 +1953,7 @@ describe("AgentSession TTSR resume gate", () => {
 		});
 		const sessionManager = SessionManager.inMemory();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -2000,6 +2077,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -2123,6 +2201,7 @@ describe("AgentSession TTSR resume gate", () => {
 		} as unknown as ExtensionRunner;
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "contextPromotion.enabled": true }),

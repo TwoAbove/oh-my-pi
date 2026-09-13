@@ -136,6 +136,7 @@ describe("AgentSession todo reminder async-job deferral", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

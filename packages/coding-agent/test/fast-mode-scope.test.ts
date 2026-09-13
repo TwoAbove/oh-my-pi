@@ -50,6 +50,7 @@ describe("/fast targets the current model's service-tier family", () => {
 		});
 		authStorage.setRuntimeApiKey(model.provider, "token");
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),

@@ -106,6 +106,7 @@ describe("session_stop block continuation — idle recap resilience (#4323)", ()
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

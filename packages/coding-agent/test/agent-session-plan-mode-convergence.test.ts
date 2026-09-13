@@ -200,6 +200,7 @@ describe("AgentSession plan-mode convergence", () => {
 		}
 
 		const created = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({

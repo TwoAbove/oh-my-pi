@@ -175,6 +175,7 @@ describe("AgentSession mid-run threshold compaction", () => {
 		options.configureAgent?.(agent);
 
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -470,6 +471,7 @@ describe("AgentSession mid-run threshold compaction", () => {
 			tempDir.path(),
 			SessionManager.inMemory(),
 			sharedModelRegistry,
+			"main",
 		);
 		const { session, observedContexts } = await createHarness({}, { extensionRunner });
 		const compactSpy = mockCompaction("MID-RUN-COMPACTED-WITH-CONTENT-VARIANT");

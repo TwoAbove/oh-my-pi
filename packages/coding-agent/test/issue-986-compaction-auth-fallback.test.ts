@@ -64,6 +64,7 @@ describe("issue #986 compaction auth fallback", () => {
 		modelRegistry = new ModelRegistry(authStorage, path.join(tempDir.path(), "models.yml"));
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -117,6 +118,7 @@ describe("issue #986 compaction auth fallback", () => {
 		authStorage.setRuntimeApiKey(crossProviderModel.provider, "anthropic-token");
 		modelRegistry = new ModelRegistry(authStorage, path.join(tempDir.path(), "models.yml"));
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

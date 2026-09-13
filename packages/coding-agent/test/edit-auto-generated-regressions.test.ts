@@ -102,7 +102,7 @@ function createSessionWith(
 		const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir, "models.yml"));
 		return {
 			agent,
-			session: new AgentSession({ agent, sessionManager, settings, modelRegistry }),
+			session: new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry }),
 			authStorage,
 		};
 	})();

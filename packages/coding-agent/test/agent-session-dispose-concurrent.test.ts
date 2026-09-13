@@ -55,6 +55,7 @@ describe("AgentSession concurrent disposal", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings: Settings.isolated(),

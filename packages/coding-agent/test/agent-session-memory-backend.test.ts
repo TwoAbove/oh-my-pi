@@ -73,6 +73,7 @@ describe("AgentSession memory backend lifecycle", () => {
 		});
 		const toolRegistry = new Map<string, AgentTool>([[read.name, read]]);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings,

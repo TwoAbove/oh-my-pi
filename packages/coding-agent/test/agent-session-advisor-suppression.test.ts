@@ -118,7 +118,7 @@ describe("AgentSession advisor auto-resume suppression", () => {
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 		return { session, sessionManager, mock, streamStarted: started.promise };
 	}
 
@@ -205,6 +205,7 @@ describe("AgentSession advisor auto-resume suppression", () => {
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -293,6 +294,7 @@ describe("AgentSession advisor auto-resume suppression", () => {
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -678,7 +680,7 @@ describe("AgentSession advisor auto-resume suppression", () => {
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 		const msg: IrcMessage = { id: "m-yield", from: "peer", to: "me", body: "status?", ts: Date.now() };
 
 		const outcome = await session.deliverIrcMessage(msg);

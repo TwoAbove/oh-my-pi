@@ -117,6 +117,7 @@ describe("InteractiveMode plan.defaultOnStartup", () => {
 		}
 		const manager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), `active-${Bun.nanoseconds()}`));
 		const createdSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: initialModel,

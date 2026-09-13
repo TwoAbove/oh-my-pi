@@ -84,6 +84,7 @@ describe("AgentSession role model thinking behavior", () => {
 			sessionSettings.setModelRole(role, modelRoleValue);
 		}
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,
@@ -234,6 +235,7 @@ describe("AgentSession role model thinking behavior", () => {
 
 		sessionSettings = Settings.isolated();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,
@@ -261,6 +263,7 @@ describe("AgentSession role model thinking behavior", () => {
 
 		sessionSettings = Settings.isolated();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,
@@ -288,6 +291,7 @@ describe("AgentSession role model thinking behavior", () => {
 
 		sessionSettings = Settings.isolated();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,
@@ -335,6 +339,7 @@ describe("AgentSession role model thinking behavior", () => {
 
 		sessionSettings = Settings.isolated();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,
@@ -490,6 +495,7 @@ describe("AgentSession role model thinking behavior", () => {
 		sessionSettings = Settings.isolated();
 		sessionSettings.set("defaultThinkingLevel", AUTO_THINKING);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: sessionSettings,
@@ -533,6 +539,7 @@ describe("AgentSession role model thinking behavior", () => {
 		sessionSettings = Settings.isolated();
 		sessionSettings.set("defaultThinkingLevel", AUTO_THINKING);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: sessionSettings,
@@ -576,6 +583,7 @@ describe("AgentSession role model thinking behavior", () => {
 		sessionSettings = Settings.isolated();
 		sessionSettings.set("defaultThinkingLevel", AUTO_THINKING);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: sessionSettings,
@@ -732,6 +740,7 @@ describe("AgentSession role model thinking behavior", () => {
 		sessionSettings = Settings.isolated();
 		sessionSettings.set("defaultThinkingLevel", AUTO_THINKING);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: sessionSettings,

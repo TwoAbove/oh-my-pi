@@ -173,6 +173,7 @@ describe("AgentSession mid-run todo reconciliation nudge", () => {
 		};
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

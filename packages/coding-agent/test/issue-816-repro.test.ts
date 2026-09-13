@@ -33,6 +33,7 @@ describe("issue #816 — plan mode pendingModelSwitch leak", () => {
 		if (!defaultModel) throw new Error("Expected claude-sonnet-4-5 in registry");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: defaultModel,

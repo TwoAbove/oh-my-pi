@@ -55,9 +55,10 @@ async function createHarness(options?: {
 			runtime,
 			options.extension.name,
 		);
-		extensionRunner = new ExtensionRunner([extension], runtime, cwd, sessionManager, modelRegistry);
+		extensionRunner = new ExtensionRunner([extension], runtime, cwd, sessionManager, modelRegistry, "main");
 	}
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings: Settings.isolated(),

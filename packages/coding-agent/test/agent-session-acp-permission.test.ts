@@ -112,6 +112,7 @@ async function createSession(
 	const toolRegistry = options?.xdev?.tools ?? new Map<string, AgentTool>();
 	for (const tool of tools) toolRegistry.set(tool.name, tool);
 	const sess = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,
@@ -146,6 +147,7 @@ async function createSessionWithMockModel(
 	});
 
 	const sess = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

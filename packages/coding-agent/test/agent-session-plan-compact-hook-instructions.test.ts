@@ -145,6 +145,7 @@ describe("AgentSession plan-mode compaction hook contract (issue #4359)", () => 
 			emitBeforeAgentStart: async () => undefined,
 		};
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

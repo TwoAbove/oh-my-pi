@@ -76,6 +76,7 @@ describe("AgentSession snapcompact no-reduction guard: opaque reasoning", () => 
 		for (const message of seed) sessionManager.appendMessage(message);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

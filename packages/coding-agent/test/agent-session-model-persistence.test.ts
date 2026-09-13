@@ -124,6 +124,7 @@ describe("AgentSession model persistence", () => {
 			}
 		}
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: options?.persist
 				? SessionManager.create(tempDir.path(), path.join(tempDir.path(), "active"))

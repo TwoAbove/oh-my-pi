@@ -74,7 +74,13 @@ function makeGuestHarness(model: Model, modelRegistry: ModelRegistry): GuestHarn
 	const agent = new Agent({
 		initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 	});
-	const session = new AgentSession({ agent, sessionManager: manager, settings: Settings.isolated(), modelRegistry });
+	const session = new AgentSession({
+		agentKind: "main",
+		agent,
+		sessionManager: manager,
+		settings: Settings.isolated(),
+		modelRegistry,
+	});
 
 	const ctx = {
 		settings: { get: () => "" },

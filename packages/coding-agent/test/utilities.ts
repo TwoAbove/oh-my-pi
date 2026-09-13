@@ -110,6 +110,7 @@ export async function createTestSession(options: TestSessionOptions = {}): Promi
 	const authStorage = await AuthStorage.create(path.join(tempDir, "testauth.db"));
 	const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir, "models.yml"));
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

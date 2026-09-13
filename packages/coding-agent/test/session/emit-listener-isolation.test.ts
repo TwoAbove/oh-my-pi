@@ -82,6 +82,7 @@ describe("#emit listener isolation", () => {
 				streamFn: mock.stream,
 			});
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings: Settings.isolated(),

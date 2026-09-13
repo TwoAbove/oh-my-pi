@@ -68,6 +68,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),
@@ -107,6 +108,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -153,6 +155,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),
@@ -199,6 +202,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),
@@ -332,6 +336,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),
@@ -381,6 +386,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),
@@ -423,6 +429,7 @@ describe("AgentSession manual retry", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: reopenedAgent,
 			sessionManager: reopenedManager,
 			settings: Settings.isolated({ "compaction.enabled": false, "retry.enabled": false }),

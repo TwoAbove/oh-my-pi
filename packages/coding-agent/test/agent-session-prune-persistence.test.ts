@@ -89,6 +89,7 @@ describe("AgentSession per-turn prune persistence", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

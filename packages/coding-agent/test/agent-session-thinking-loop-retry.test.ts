@@ -161,6 +161,7 @@ describe("AgentSession thinking-loop retry", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -219,6 +220,7 @@ describe("AgentSession thinking-loop retry", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -274,6 +276,7 @@ describe("AgentSession thinking-loop retry", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -341,6 +344,7 @@ describe("AgentSession thinking-loop retry", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

@@ -43,7 +43,7 @@ function dashboardStub() {
 }
 
 function createCtx(cwd: string): ExtensionContext {
-	return { cwd, hasUI: false } as ExtensionContext;
+	return { agentKind: "main", cwd, hasUI: false } as ExtensionContext;
 }
 
 interface PiHarness {

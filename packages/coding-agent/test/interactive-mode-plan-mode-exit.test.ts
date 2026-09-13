@@ -49,6 +49,7 @@ describe("InteractiveMode plan mode exit", () => {
 		vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
 		streamFn = undefined;
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 				streamFn: (...args) => {

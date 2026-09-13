@@ -70,6 +70,7 @@ describe("AgentSession.activeToolExecutionUpdates cache lifecycle", () => {
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		return new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),

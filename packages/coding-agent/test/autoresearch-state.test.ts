@@ -477,6 +477,7 @@ function createCommandHarness(
 	if (!command) throw new Error("Expected autoresearch command to register");
 
 	const ctx = {
+		agentKind: "main",
 		abort(): void {},
 		branch: async () => ({ cancelled: false }),
 		compact: async () => {},

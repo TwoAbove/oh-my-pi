@@ -166,6 +166,7 @@ describe("InteractiveMode vibe mode toggle", () => {
 		const registryTools = [stubTool("read"), stubTool("todo")];
 		storage = new ExitFaultStorage();
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -444,6 +445,7 @@ describe("InteractiveMode vibe mode toggle", () => {
 		const model = session.model;
 		if (!model) throw new Error("Expected active model");
 		const foreignTodoSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -515,6 +517,7 @@ describe("InteractiveMode vibe mode toggle", () => {
 		// pre-vibe toolset contains a tool vibe strips (`bash`).
 		const openFixture = () => {
 			const opened = new AgentSession({
+				agentKind: "main",
 				agent: new Agent({
 					initialState: {
 						model,
@@ -589,6 +592,7 @@ describe("InteractiveMode vibe mode toggle", () => {
 		if (!model) throw new Error("Expected active model");
 		const openFixture = (toolNames: string[]) => {
 			const opened = new AgentSession({
+				agentKind: "main",
 				agent: new Agent({
 					initialState: {
 						model,

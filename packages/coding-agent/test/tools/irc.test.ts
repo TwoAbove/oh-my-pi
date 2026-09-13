@@ -104,6 +104,7 @@ function createRealSession(overrides: Partial<Record<SettingPath, unknown>> = {}
 } {
 	const sessionManager = SessionManager.inMemory("/tmp");
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new Agent({
 			initialState: {
 				systemPrompt: ["system prompt"],
@@ -129,6 +130,7 @@ function createStreamingSession(
 	if (!model) throw new Error("Expected bundled anthropic model to exist");
 	const mock = createMockModel({ responses });
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new Agent({
 			getApiKey: () => "test-key",
 			initialState: { model, systemPrompt: ["system prompt"], tools: options?.tools ?? [], messages: [] },

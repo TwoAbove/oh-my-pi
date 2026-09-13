@@ -308,6 +308,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -415,6 +416,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -477,6 +479,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -530,9 +533,23 @@ describe("AgentSession retry fallback", () => {
 			runtime,
 			"retry-fallback-observer",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			extensionRunner,
+		});
 
 		const appliedFromSubscribe: Array<Extract<AgentSessionEvent, { type: "retry_fallback_applied" }>> = [];
 		const succeededFromSubscribe: Array<Extract<AgentSessionEvent, { type: "retry_fallback_succeeded" }>> = [];
@@ -611,6 +628,7 @@ describe("AgentSession retry fallback", () => {
 		);
 		const confirmFallback = vi.fn(async () => true);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -669,6 +687,7 @@ describe("AgentSession retry fallback", () => {
 			);
 		const confirmFallback = vi.fn(async () => false);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -725,6 +744,7 @@ describe("AgentSession retry fallback", () => {
 			.mockReturnValue(true);
 		const confirmFallback = vi.fn(async () => true);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -798,6 +818,7 @@ describe("AgentSession retry fallback", () => {
 			.spyOn(modelRegistry.authStorage, "releaseSessionCredentialForReselection")
 			.mockReturnValue(true);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -839,6 +860,7 @@ describe("AgentSession retry fallback", () => {
 			return aborted.promise;
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -893,6 +915,7 @@ describe("AgentSession retry fallback", () => {
 		const pendingConfirmation = Promise.withResolvers<boolean>();
 		const confirmationAborted = Promise.withResolvers<void>();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -977,6 +1000,7 @@ describe("AgentSession retry fallback", () => {
 					: { state: "healthy", accounts: [] },
 			);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1040,6 +1064,7 @@ describe("AgentSession retry fallback", () => {
 		const confirmationStarted = Promise.withResolvers<void>();
 		const pendingConfirmation = Promise.withResolvers<boolean>();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1072,6 +1097,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1120,6 +1146,7 @@ describe("AgentSession retry fallback", () => {
 			],
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1189,6 +1216,7 @@ describe("AgentSession retry fallback", () => {
 					},
 		);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1263,6 +1291,7 @@ describe("AgentSession retry fallback", () => {
 					},
 		);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1338,6 +1367,7 @@ describe("AgentSession retry fallback", () => {
 					},
 		);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1398,6 +1428,7 @@ describe("AgentSession retry fallback", () => {
 			}),
 		} as unknown as ExtensionRunner;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1457,6 +1488,7 @@ describe("AgentSession retry fallback", () => {
 				};
 			});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1484,6 +1516,7 @@ describe("AgentSession retry fallback", () => {
 			"retry.usageAwareFallback": true,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1538,6 +1571,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("slow", primarySelector);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1650,6 +1684,7 @@ describe("AgentSession retry fallback", () => {
 		vi.spyOn(modelRegistry.authStorage, "markUsageLimitReached").mockResolvedValue({ switched: false });
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1773,6 +1808,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("advisor", advisorRoleSelector);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1854,6 +1890,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("advisor", advisorRoleSelector);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1937,6 +1974,7 @@ describe("AgentSession retry fallback", () => {
 		vi.spyOn(modelRegistry.authStorage, "markUsageLimitReached").mockResolvedValue({ switched: false });
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2021,6 +2059,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		settings.setModelRole("advisor", advisorPrimarySelector);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2078,6 +2117,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2132,6 +2172,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2204,6 +2245,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2279,6 +2321,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2358,6 +2401,7 @@ describe("AgentSession retry fallback", () => {
 			});
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,
@@ -2425,6 +2469,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2464,6 +2509,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2535,6 +2581,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2613,6 +2660,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2691,6 +2739,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2773,6 +2822,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2833,6 +2883,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2877,6 +2928,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2931,6 +2983,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -2985,6 +3038,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3038,6 +3092,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3127,6 +3182,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3243,6 +3299,7 @@ describe("AgentSession retry fallback", () => {
 		} as unknown as ExtensionRunner;
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3312,6 +3369,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3396,6 +3454,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3498,6 +3557,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3558,6 +3618,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3624,6 +3685,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3700,6 +3762,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3758,6 +3821,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3817,6 +3881,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3882,6 +3947,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -3963,6 +4029,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4033,6 +4100,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4091,6 +4159,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4156,6 +4225,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4224,6 +4294,7 @@ describe("AgentSession retry fallback", () => {
 			"retry.maxRetries": 1,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4278,6 +4349,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4361,6 +4433,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", "openrouter/z-ai/glm-4.7");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4417,6 +4490,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4453,6 +4527,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4537,6 +4612,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4600,6 +4676,7 @@ describe("AgentSession retry fallback", () => {
 		const settings = Settings.isolated({ "compaction.enabled": false, "retry.baseDelayMs": 5 });
 		settings.setModelRole("default", `${fastModel.provider}/${fastModel.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4710,6 +4787,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4825,6 +4903,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4908,6 +4987,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -4995,6 +5075,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5066,6 +5147,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", "openrouter/z-ai/glm-4.7@cerebras");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5116,6 +5198,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}:high`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5171,6 +5254,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5225,6 +5309,7 @@ describe("AgentSession retry fallback", () => {
 				: { state: "healthy", accounts: [] };
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5275,6 +5360,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5327,6 +5413,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5447,6 +5534,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5505,6 +5593,7 @@ describe("AgentSession retry fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5597,6 +5686,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5670,6 +5760,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5737,6 +5828,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5803,6 +5895,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5870,6 +5963,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5930,6 +6024,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -5971,7 +6066,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		const sessionManager = SessionManager.create(tempDir.path(), tempDir.path());
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 
 		await session.prompt("Fail over to the fallback");
 		await session.waitForIdle();
@@ -6033,6 +6128,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", `${primaryModel.provider}/${primaryModel.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -6108,6 +6204,7 @@ describe("AgentSession retry fallback", () => {
 		);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -6163,6 +6260,7 @@ describe("AgentSession retry fallback", () => {
 		settings.setModelRole("default", primarySelector);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

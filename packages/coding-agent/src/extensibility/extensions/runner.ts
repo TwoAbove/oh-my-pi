@@ -619,6 +619,7 @@ export class ExtensionRunner {
 	 * `sessionManager`'s own `#cwd`, not a process-global. Reading it here
 	 * via the getter — instead of caching the constructor-time value in a
 	 * field — keeps every `ExtensionContext` built below in sync with this
+		private readonly agentKind: "main" | "sub",
 	 * session's actual, current directory. Deliberately `sessionManager.getCwd()`
 	 * rather than `getProjectDir()`: the latter is a single process-wide value
 	 * that only the interactive TUI's `/move` handler happens to also update
@@ -1202,6 +1203,7 @@ export class ExtensionRunner {
 								onUpdate: options?.onUpdate ?? delegation.onUpdate,
 								depth: (delegation.depth ?? 0) + 1,
 								callerContext: delegation.context,
+			agentKind: this.agentKind,
 							})
 					: undefined,
 		};

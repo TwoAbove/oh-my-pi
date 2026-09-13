@@ -198,6 +198,7 @@ export async function runRenderCommand(args: RenderCommandArgs): Promise<number>
 		if (!model) throw new Error("No models available in the bundled catalog");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: [], tools: [], messages: [] } }),
 			sessionManager,
 			settings,

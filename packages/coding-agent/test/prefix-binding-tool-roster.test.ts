@@ -83,6 +83,7 @@ function newSession(model: Model): TestSession {
 		},
 	});
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager: SessionManager.inMemory(),
 		settings: Settings.isolated({ "compaction.enabled": false }),

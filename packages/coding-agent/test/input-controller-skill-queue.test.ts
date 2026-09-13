@@ -490,6 +490,7 @@ async function createRealSession(): Promise<SessionFixture> {
 	});
 
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager: SessionManager.inMemory(),
 		settings: Settings.isolated(),

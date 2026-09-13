@@ -97,6 +97,7 @@ function newSession(model: Model): AgentSession {
 	sessionManager.appendMessage(toolResult("read-new", NEW_RESULT, now - 250));
 	const agent = new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } });
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings: Settings.isolated({

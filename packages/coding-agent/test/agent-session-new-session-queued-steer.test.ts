@@ -87,7 +87,7 @@ describe("newSession() atomic boundary vs queued hidden steer", () => {
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 
 		// Build an old session with recognizable user + assistant messages.
 		await session.prompt(OLD_USER);

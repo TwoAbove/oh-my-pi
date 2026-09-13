@@ -125,6 +125,7 @@ describe("AgentSession todo reminder self-continuation suppression", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

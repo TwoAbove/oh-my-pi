@@ -56,6 +56,7 @@ describe("InteractiveMode MCP connection status", () => {
 		}
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

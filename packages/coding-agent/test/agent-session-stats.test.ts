@@ -40,6 +40,7 @@ describe("AgentSession session stats", () => {
 		);
 	const createStatsSession = (manager: SessionManager, target: Model): AgentSession =>
 		new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: target,
@@ -223,6 +224,7 @@ describe("AgentSession session stats", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -293,6 +295,7 @@ describe("AgentSession session stats", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -405,6 +408,7 @@ describe("AgentSession session stats", () => {
 				},
 			});
 			const candidateSession = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager,
 				settings: Settings.isolated({ "compaction.enabled": false }),
@@ -467,6 +471,7 @@ describe("AgentSession session stats", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),

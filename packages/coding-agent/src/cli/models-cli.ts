@@ -327,6 +327,7 @@ export async function runModelsListing(options: RunModelsListingOptions): Promis
 					cwd,
 					SessionManager.inMemory(cwd),
 					modelRegistry,
+					"main",
 				)
 			: undefined;
 

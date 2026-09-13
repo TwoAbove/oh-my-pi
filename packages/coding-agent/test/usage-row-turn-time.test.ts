@@ -478,6 +478,7 @@ describe("AgentSession synthetic follow-up marking", () => {
 			convertToLlm,
 		});
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -516,6 +517,7 @@ describe("AgentSession synthetic follow-up marking", () => {
 		});
 		const sessionManager = SessionManager.inMemory();
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),

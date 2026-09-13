@@ -190,6 +190,7 @@ describe("codex saved-reset trigger integration", () => {
 		managers.push(sessionManager);
 		const coordinator = createCodexAutoRedeemCoordinator();
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

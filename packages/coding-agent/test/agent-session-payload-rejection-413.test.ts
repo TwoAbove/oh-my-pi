@@ -113,6 +113,7 @@ describe("AgentSession payload-rejection 413 handling", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

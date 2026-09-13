@@ -114,6 +114,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const abortController = new AbortController();
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -132,6 +133,7 @@ describe("AgentSession message pipeline", () => {
 
 	it("marks queued user steers without changing the public queue text", async () => {
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -158,6 +160,7 @@ describe("AgentSession message pipeline", () => {
 		const userImage: ImageContent = { type: "image", data: "user-image", mimeType: "image/png" };
 		const toolImage: ImageContent = { type: "image", data: "tool-image", mimeType: "image/png" };
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -354,6 +357,7 @@ describe("AgentSession message pipeline", () => {
 
 	it("keeps stored steering text raw while pre-LLM conversion wraps it", async () => {
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -389,6 +393,7 @@ describe("AgentSession message pipeline", () => {
 		}));
 		const requestOnPayload = vi.fn(async () => undefined);
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -436,6 +441,7 @@ describe("AgentSession message pipeline", () => {
 		} as ModelSpec<Api>) as Model<Api>;
 		const promptCacheKey = "inherited-parent-cache";
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				promptCacheKey,
 				initialState: {
@@ -490,6 +496,7 @@ describe("AgentSession message pipeline", () => {
 			return stream;
 		};
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -556,6 +563,7 @@ describe("AgentSession message pipeline", () => {
 			() => async (ctx: { error: unknown }) => (ctx.error === undefined ? "old-key" : "next-key"),
 		);
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -610,6 +618,7 @@ describe("AgentSession message pipeline", () => {
 			maxTokens: 1024,
 		} as ModelSpec<Api>) as Model<Api>;
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -661,6 +670,7 @@ describe("AgentSession message pipeline", () => {
 			maxTokens: 1024,
 		} as ModelSpec<Api>) as Model<Api>;
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -743,6 +753,7 @@ describe("AgentSession message pipeline", () => {
 				transformProviderContext: context => obfuscateProviderContext(obfuscator, context),
 			});
 			const session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings: Settings.isolated({ "compaction.enabled": false }),
@@ -766,6 +777,7 @@ describe("AgentSession message pipeline", () => {
 	it("records raw SSE diagnostics into the session buffer before request hooks", async () => {
 		const requestOnSseEvent = vi.fn();
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -792,6 +804,7 @@ describe("AgentSession message pipeline", () => {
 			}
 		});
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: createAgent(),
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -904,6 +917,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		agent.setAppendOnlyContext(new AppendOnlyContextManager());
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false, "provider.appendOnlyContext": "on" }),
@@ -1382,6 +1396,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		agent.setAppendOnlyContext(new AppendOnlyContextManager());
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -1471,6 +1486,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		agent.setAppendOnlyContext(new AppendOnlyContextManager());
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({
@@ -1564,6 +1580,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		agent.setAppendOnlyContext(new AppendOnlyContextManager());
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -1638,6 +1655,7 @@ describe("AgentSession message pipeline", () => {
 			};
 
 			const session = new AgentSession({
+				agentKind: "main",
 				agent: new Agent({
 					initialState: {
 						model,
@@ -1712,6 +1730,7 @@ describe("AgentSession message pipeline", () => {
 		} as ModelSpec<Api>) as Model<Api>;
 
 		const session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

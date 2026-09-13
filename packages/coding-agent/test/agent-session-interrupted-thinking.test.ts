@@ -140,6 +140,7 @@ describe("AgentSession interrupted thinking persistence", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		const sessionManager = SessionManager.inMemory();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -292,6 +293,7 @@ describe("AgentSession interrupted thinking persistence", () => {
 			tempDir.path(),
 			SessionManager.inMemory(),
 			new ModelRegistry(authStorage, path.join(tempDir.path(), "extension-models.yml")),
+			"main",
 		);
 		const harness = createSession(extensionRunner);
 		const persisted = Promise.withResolvers<void>();

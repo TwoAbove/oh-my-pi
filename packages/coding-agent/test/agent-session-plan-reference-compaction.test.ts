@@ -197,7 +197,7 @@ describe("AgentSession approved-plan reference re-injection after compaction (is
 			},
 		});
 
-		const session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		const session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 
 		const waitForCall = (predicate: (call: ObservedPromptCall) => boolean) => {
 			const existing = observedCalls.find(predicate);

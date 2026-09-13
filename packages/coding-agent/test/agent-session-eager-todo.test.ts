@@ -183,6 +183,7 @@ describe("AgentSession eager todo enforcement", () => {
 		]);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

@@ -107,6 +107,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 		});
 
 		return new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings: Settings.isolated({

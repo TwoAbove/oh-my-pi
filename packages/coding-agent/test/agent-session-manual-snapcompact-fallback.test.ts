@@ -90,7 +90,7 @@ describe("AgentSession manual snapcompact text-only fallback", () => {
 			"compaction.methodOrder": ["snapcompact", "soft"],
 			"compaction.keepRecentTokens": 1,
 		});
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 		const notices: string[] = [];
 		session.subscribe(event => {
 			if (event.type === "notice" && event.source === "compaction") notices.push(event.message);

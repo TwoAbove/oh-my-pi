@@ -61,6 +61,7 @@ describe("AgentSession advisor toggle", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -229,6 +230,7 @@ describe("AgentSession advisor toggle", () => {
 			overrides: { "compaction.enabled": false },
 		});
 		const customSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -276,6 +278,7 @@ describe("AgentSession advisor toggle", () => {
 		session.settings.setModelRole("advisor", "anthropic/claude-sonnet-4-5");
 		session.settings.override("advisor.enabled", false);
 		const customSession = new AgentSession({
+			agentKind: "main",
 			agent: session.agent,
 			sessionManager,
 			settings: session.settings,
@@ -347,6 +350,7 @@ describe("AgentSession advisor toggle", () => {
 		vi.spyOn(modelRegistry, "awaitBackgroundRefresh").mockImplementation(() => refreshSettled);
 
 		const raceSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } }),
 			sessionManager,
 			settings,
@@ -383,6 +387,7 @@ describe("AgentSession advisor toggle", () => {
 		expect(sharedSettings.get("advisor.enabled")).toBe(false);
 
 		const sessionA = new AgentSession({
+			agentKind: "main",
 			agent: session.agent,
 			sessionManager,
 			settings: sharedSettings,
@@ -390,6 +395,7 @@ describe("AgentSession advisor toggle", () => {
 			advisorTools: [],
 		});
 		const sessionB = new AgentSession({
+			agentKind: "main",
 			agent: session.agent,
 			sessionManager,
 			settings: sharedSettings,
@@ -451,6 +457,7 @@ describe("AgentSession advisor toggle", () => {
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		settings.setModelRole("advisor", `${model.provider}/${model.id}`);
 		const reviewSession = new AgentSession({
+			agentKind: "main",
 			agent: primaryAgent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -896,6 +903,7 @@ describe("AgentSession advisor toggle", () => {
 		const branchDir = TempDir.createSync("@pi-advisor-branch-");
 		const branchManager = SessionManager.create(branchDir.path(), branchDir.path());
 		const branchSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),
@@ -939,6 +947,7 @@ describe("AgentSession advisor toggle", () => {
 		const branchDir = TempDir.createSync("@pi-advisor-branch-fail-");
 		const branchManager = SessionManager.create(branchDir.path(), branchDir.path());
 		const branchSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),
@@ -993,6 +1002,7 @@ describe("AgentSession advisor toggle", () => {
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		settings.setModelRole("advisor", `${model.provider}/${model.id}`);
 		const quotaSession = new AgentSession({
+			agentKind: "main",
 			agent: primaryAgent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

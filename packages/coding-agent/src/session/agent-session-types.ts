@@ -271,7 +271,7 @@ export interface AgentSessionConfig {
 	/** Registry identity used for IRC routing. */
 	agentId?: string;
 	/** Whether this is a top-level or subagent session. */
-	agentKind?: "main" | "sub";
+	agentKind: "main" | "sub";
 	/** Provider-facing session ID override. */
 	providerSessionId?: string;
 	/** Whether the provider prompt-cache key was explicit or fork-inherited. */

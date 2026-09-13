@@ -40,6 +40,7 @@ async function createMode(opts: { flushFails?: boolean } = {}): Promise<{
 	);
 	const toolRegistry = new Map<string, Tool>(initialTools.map(tool => [tool.name, tool] as const));
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new core.Agent({
 			initialState: { model, systemPrompt: ["Test"], tools: initialTools, messages: [] },
 		}),

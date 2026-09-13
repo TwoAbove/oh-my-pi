@@ -87,6 +87,7 @@ describe("issue #2600 - session_shutdown handler timeout", () => {
 			tempDir.path(),
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		return {
 			runner,

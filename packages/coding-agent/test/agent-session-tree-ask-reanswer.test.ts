@@ -32,6 +32,7 @@ async function createTestSession(
 	const settings = Settings.isolated();
 	const modelRegistry = {} as never;
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new Agent({
 			getApiKey: () => "test-key",
 			initialState: {

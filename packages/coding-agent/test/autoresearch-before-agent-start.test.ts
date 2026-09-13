@@ -47,6 +47,7 @@ function buildHarness(): { handlers: CapturedHandlers; activeTools: string[] } {
 
 function makeCtx(cwd: string): ExtensionContext {
 	return {
+		agentKind: "main",
 		cwd,
 		hasUI: false,
 		hasPendingMessages: () => false,

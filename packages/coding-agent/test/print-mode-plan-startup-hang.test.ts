@@ -80,6 +80,7 @@ describe("print mode + plan.defaultOnStartup (#8272)", () => {
 		authStorage.setRuntimeApiKey("mock", "mock-key");
 		const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir, "models.yml"));
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(settingsOverrides),

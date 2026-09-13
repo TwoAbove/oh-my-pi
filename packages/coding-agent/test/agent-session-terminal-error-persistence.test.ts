@@ -56,6 +56,7 @@ async function createHarness(responses: MockResponse[]): Promise<Harness & { ses
 		streamFn: mock.stream,
 	});
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

@@ -453,6 +453,8 @@ export interface ExtensionModelQuery {
 export type ExtensionMode = "tui" | "rpc" | "json" | "print";
 
 export interface ExtensionContext {
+	/** Native session lineage; independent of display name and UI availability. */
+	readonly agentKind: "main" | "sub";
 	/** UI methods for user interaction */
 	ui: ExtensionUIContext;
 	/** Current run mode. Use `"tui"` to guard terminal-only UI such as custom components. */

@@ -75,6 +75,7 @@ describe("AgentSession advisor context maintenance", () => {
 			streamFn: primaryMock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -165,6 +166,7 @@ describe("AgentSession advisor context maintenance", () => {
 			streamFn: primaryMock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -358,6 +360,7 @@ describe("AgentSession advisor context maintenance", () => {
 			streamFn: primaryMock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -594,6 +597,7 @@ describe("AgentSession advisor context maintenance", () => {
 			streamFn: primaryMock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

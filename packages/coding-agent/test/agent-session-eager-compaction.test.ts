@@ -254,7 +254,7 @@ describe("AgentSession eager prelude re-injection after compaction", () => {
 			modelRegistry,
 			toolRegistry,
 			agentId: opts.agentId,
-			agentKind: opts.agentKind,
+			agentKind: opts.agentKind ?? "main",
 		});
 
 		const waitForCall: WaitForCall = predicate => {

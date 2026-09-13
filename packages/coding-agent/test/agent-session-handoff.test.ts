@@ -86,6 +86,7 @@ describe("AgentSession handoff", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -195,6 +196,7 @@ describe("AgentSession handoff", () => {
 		if (!sessionFile) throw new Error("Expected a persisted session file");
 		sessionManager = await SessionManager.open(sessionFile, tempDir.path());
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -484,6 +486,7 @@ describe("AgentSession handoff", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		const localSession = new AgentSession({
+			agentKind: "main",
 			agent: localAgent,
 			sessionManager: localSessionManager,
 			settings: Settings.isolated({
@@ -557,6 +560,7 @@ describe("AgentSession handoff", () => {
 			promptCacheKey,
 		});
 		const localSession = new AgentSession({
+			agentKind: "main",
 			agent: localAgent,
 			sessionManager: localSessionManager,
 			settings: Settings.isolated({
@@ -658,6 +662,7 @@ describe("AgentSession handoff", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -744,6 +749,7 @@ describe("AgentSession handoff", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -813,6 +819,7 @@ describe("AgentSession handoff", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -1054,8 +1061,10 @@ describe("AgentSession handoff", () => {
 			tempDir.path(),
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
@@ -1101,6 +1110,7 @@ describe("AgentSession handoff", () => {
 			tempDir.path(),
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		const emitBeforeAgentStart = vi.spyOn(extensionRunner, "emitBeforeAgentStart").mockResolvedValueOnce({
 			systemPrompt: ["Hook override"],
@@ -1122,6 +1132,7 @@ describe("AgentSession handoff", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false, "compaction.keepRecentTokens": 1 }),
@@ -1177,6 +1188,7 @@ describe("AgentSession handoff", () => {
 			sessionId: "provider-session-id",
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false, "compaction.keepRecentTokens": 1 }),

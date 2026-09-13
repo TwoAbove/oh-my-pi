@@ -91,6 +91,7 @@ describe("AgentSession mid-turn compaction dead-end", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 		}
 
@@ -109,6 +110,7 @@ describe("AgentSession mid-turn compaction dead-end", () => {
 			"todo.enabled": false,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

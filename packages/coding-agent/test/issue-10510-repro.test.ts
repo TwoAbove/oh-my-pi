@@ -108,6 +108,7 @@ describe("issue #10510: prewalk + eager-todo conflict", () => {
 			},
 		});
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings: Settings.isolated({

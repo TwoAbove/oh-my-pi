@@ -93,6 +93,7 @@ describe("AgentSession snapcompact no-reduction guard", () => {
 		for (const message of seed) sessionManager.appendMessage(message);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

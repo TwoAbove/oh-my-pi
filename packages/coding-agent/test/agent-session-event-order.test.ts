@@ -102,6 +102,7 @@ describe("AgentSession subscriber event order", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -169,6 +170,7 @@ describe("AgentSession subscriber event order", () => {
 			streamFn: (streamModel, context, options) => mock.stream(streamModel, context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
