@@ -118,6 +118,7 @@ describe("AgentSession snapcompact frame dead-end rescue", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 		}
 
@@ -178,6 +179,7 @@ describe("AgentSession snapcompact frame dead-end rescue", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

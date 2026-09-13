@@ -570,6 +570,7 @@ describe("InteractiveMode subagent observer UI sync", () => {
 
 		eventBus = new EventBus();
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

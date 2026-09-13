@@ -98,6 +98,7 @@ describe("AgentSession tool-call loop guard", () => {
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings,

@@ -42,6 +42,7 @@ describe("AgentSession queue-mode controls are session-scoped by default", () =>
 		settings = await Settings.loadIsolated({ agentDir, cwd: agentDir });
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } }),
 			sessionManager: SessionManager.create(agentDir, agentDir),
 			settings,
@@ -81,6 +82,7 @@ describe("AgentSession queue-mode controls are session-scoped by default", () =>
 		// Later SDK sessions initialize their agent from Settings (sdk.ts),
 		// so an untouched Settings means defaults — not the caller's modes.
 		const laterSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 				steeringMode: settings.get("steeringMode") ?? "one-at-a-time",

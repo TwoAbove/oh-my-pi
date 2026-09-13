@@ -143,7 +143,7 @@ describe("AgentSession plan-reference delivery tracking (issue #4094)", () => {
 			},
 		});
 
-		const session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		const session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 
 		cleanups.push(() => session.dispose());
 		return { session, sessionManager, observedCalls };

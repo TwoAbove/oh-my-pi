@@ -81,6 +81,7 @@ describe("AgentSession title generation disposal", () => {
 		});
 		const resolver = vi.spyOn(modelRegistry, "resolver");
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -131,6 +132,7 @@ describe("AgentSession title generation disposal", () => {
 			streamFn: createMockModel({ responses: [{ content: ["Done"] }] }).stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -169,6 +171,7 @@ describe("AgentSession title generation disposal", () => {
 			streamFn: createMockModel({ responses: [{ content: ["Done"] }] }).stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

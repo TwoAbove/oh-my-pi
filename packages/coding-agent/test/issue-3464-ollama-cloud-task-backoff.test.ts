@@ -87,7 +87,13 @@ describe("issue #3464: ollama-cloud task backoff", () => {
 		});
 		settings.setModelRole("task", `${primary.provider}/${primary.id}`);
 
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager: SessionManager.inMemory(),
+			settings,
+			modelRegistry,
+		});
 
 		await session.prompt("Task role should inherit the default fallback chain");
 		await session.waitForIdle();

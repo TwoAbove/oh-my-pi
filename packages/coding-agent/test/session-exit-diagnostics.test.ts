@@ -78,6 +78,7 @@ describe("session exit diagnostics", () => {
 			convertToLlm,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -157,6 +158,7 @@ describe("session exit diagnostics", () => {
 			convertToLlm,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -226,6 +228,7 @@ describe("session exit diagnostics", () => {
 			convertToLlm,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),

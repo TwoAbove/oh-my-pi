@@ -69,7 +69,14 @@ describe.each([false, true])("AgentSession compaction cancellation source (exper
 		);
 		const sessionManager = SessionManager.inMemory(tempDir.path());
 		const modelRegistry = new ModelRegistry(authStorage);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected bundled Anthropic model");
 		const settings = Settings.isolated({
@@ -118,6 +125,7 @@ describe.each([false, true])("AgentSession compaction cancellation source (exper
 		sessionManager.appendMessage({ role: "user", content: "second turn", timestamp: Date.now() });
 
 		return new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

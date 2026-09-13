@@ -64,6 +64,7 @@ describe("AgentSession before_agent_start attribution fallback", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),

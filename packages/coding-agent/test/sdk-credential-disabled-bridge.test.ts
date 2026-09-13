@@ -516,7 +516,14 @@ describe("createAgentSession credential_disabled subscription", () => {
 			};
 			const runtime = new ExtensionRuntime();
 			const sessionManager = SessionManager.inMemory();
-			const runner = new ExtensionRunner([throwingExtension], runtime, dirs.cwd, sessionManager, modelRegistry);
+			const runner = new ExtensionRunner(
+				[throwingExtension],
+				runtime,
+				dirs.cwd,
+				sessionManager,
+				modelRegistry,
+				"main",
+			);
 
 			// 1. Buffer the event BEFORE initialize so it lands in #pendingCredentialDisabled.
 			await runner.emitCredentialDisabled({ provider: "anthropic", disabledCause: "test" });

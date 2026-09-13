@@ -44,6 +44,7 @@ describe("issue #8137 — inline /skill in mode-command prompts", () => {
 		if (!defaultModel) throw new Error("Expected claude-sonnet-4-5 in registry");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: defaultModel,

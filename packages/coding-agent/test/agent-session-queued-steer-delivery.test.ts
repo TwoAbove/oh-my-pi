@@ -75,7 +75,7 @@ describe("AgentSession queued steer delivery", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated({ "compaction.enabled": false });
 
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry });
 		return { session, sessionManager, mock };
 	}
 

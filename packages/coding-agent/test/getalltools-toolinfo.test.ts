@@ -55,6 +55,7 @@ describe("AgentSession.getAllToolInfos", () => {
 			[custom.name, custom],
 		]);
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings,
@@ -111,6 +112,7 @@ describe("AgentSession.getAllToolInfos", () => {
 		});
 		const sourcePath = "/tmp/tools/git.ts";
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings,

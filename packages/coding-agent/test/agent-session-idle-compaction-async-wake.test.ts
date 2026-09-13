@@ -148,6 +148,7 @@ describe("AgentSession idle compaction async-job deferral", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

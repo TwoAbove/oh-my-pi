@@ -139,6 +139,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -191,6 +192,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -245,6 +247,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -293,6 +296,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -353,6 +357,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -421,6 +426,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -480,6 +486,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -539,6 +546,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -591,6 +599,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -642,6 +651,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -690,6 +700,7 @@ describe("AgentSession prewalk", () => {
 			streamFn: (streamModel, _context, options) => mock.stream(streamModel, _context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -726,6 +737,7 @@ describe("AgentSession prewalk", () => {
 			convertToLlm,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -823,6 +835,7 @@ describe("AgentSession prewalk", () => {
 		settings.setModelRole("smol", `${target.provider}/${target.id}:medium`);
 		const sessionManager = SessionManager.inMemory();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -904,6 +917,7 @@ describe("AgentSession prewalk", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -953,6 +967,7 @@ describe("AgentSession prewalk", () => {
 			streamFn: (streamModel, _context, options) => mock.stream(streamModel, _context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -991,6 +1006,7 @@ describe("AgentSession prewalk", () => {
 			streamFn: (streamModel, _context, options) => mock.stream(streamModel, _context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -1033,6 +1049,7 @@ describe("AgentSession prewalk", () => {
 			streamFn: (streamModel, _context, options) => mock.stream(streamModel, _context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
@@ -1075,6 +1092,7 @@ describe("AgentSession prewalk", () => {
 			streamFn: (streamModel, _context, options) => mock.stream(streamModel, _context, options),
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),

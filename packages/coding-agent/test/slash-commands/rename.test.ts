@@ -34,7 +34,13 @@ function createRuntime(
 	const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 	if (!model) throw new Error("Expected claude-sonnet-4-5 model to exist");
 	const agent = new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } });
-	session = new AgentSession({ agent, sessionManager, settings, modelRegistry: new ModelRegistry(authStorage) });
+	session = new AgentSession({
+		agentKind: "main",
+		agent,
+		sessionManager,
+		settings,
+		modelRegistry: new ModelRegistry(authStorage),
+	});
 	if (topic !== null) {
 		const message = { role: "user" as const, content: topic, timestamp: 1 };
 		agent.appendMessage(message);

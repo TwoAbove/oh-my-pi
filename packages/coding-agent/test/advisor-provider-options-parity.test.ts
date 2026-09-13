@@ -86,6 +86,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -136,6 +137,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -199,6 +201,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -231,6 +234,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			promptCacheKey: parentPromptCacheKey,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -268,6 +272,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -307,6 +312,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),
@@ -349,6 +355,7 @@ describe("AgentSession advisor provider-options parity", () => {
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: mainAgent,
 			sessionManager,
 			settings: settings(),

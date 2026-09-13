@@ -158,10 +158,18 @@ async function createHarness(
 			runtime,
 			"capture-agent-end",
 		);
-		extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 	}
 
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,
@@ -606,6 +614,7 @@ describe("AgentSession checkpoint rewind branch context", () => {
 			streamFn: reloadedMock.stream,
 		});
 		const reloadedSession = new AgentSession({
+			agentKind: "main",
 			agent: reloadedAgent,
 			sessionManager: harness.session.sessionManager,
 			settings: reloadedSettings,
@@ -754,6 +763,7 @@ describe("AgentSession checkpoint rewind branch context", () => {
 			streamFn: reloadedMock.stream,
 		});
 		const reloadedSession = new AgentSession({
+			agentKind: "main",
 			agent: reloadedAgent,
 			sessionManager: harness.session.sessionManager,
 			settings: reloadedSettings,
@@ -888,6 +898,7 @@ describe("AgentSession checkpoint rewind branch context", () => {
 			streamFn: reloadedMock.stream,
 		});
 		const reloadedSession = new AgentSession({
+			agentKind: "main",
 			agent: reloadedAgent,
 			sessionManager: harness.session.sessionManager,
 			settings: reloadedSettings,

@@ -52,6 +52,7 @@ async function createHarness(options?: { goalEnabled?: boolean }): Promise<Guide
 	const initialTools = await createTools(createToolSession(tempDir.path(), settings), ["read"]);
 	const toolRegistry = new Map<string, Tool>(initialTools.map(tool => [tool.name, tool] as const));
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new Agent({
 			initialState: {
 				model,

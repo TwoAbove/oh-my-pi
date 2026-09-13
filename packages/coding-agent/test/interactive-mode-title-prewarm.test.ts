@@ -54,6 +54,7 @@ describe("InteractiveMode tiny-title prewarm", () => {
 		}
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

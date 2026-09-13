@@ -76,6 +76,7 @@ describe("AgentSession extension-root discovery (post-startup)", () => {
 		const authStorage = await AuthStorage.create(":memory:");
 		authStorages.push(authStorage);
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ extensions: inputs.extensions ?? [] }),

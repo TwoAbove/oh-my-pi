@@ -72,6 +72,7 @@ describe("AgentSession concurrent prompt dispatch", () => {
 		});
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),

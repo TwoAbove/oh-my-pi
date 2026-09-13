@@ -116,6 +116,7 @@ describe("experimental context management", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -241,6 +242,7 @@ describe("experimental context management", () => {
 			initialState: { model, systemPrompt: ["test"], tools, messages: first },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -348,6 +350,7 @@ describe("experimental context management", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -435,6 +438,7 @@ describe("experimental context management", () => {
 			},
 		});
 		const rolloverSession = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -513,6 +517,7 @@ describe("experimental context management", () => {
 		const { tools } = createRolloverTools(manager, settings);
 		const agent = new Agent({ initialState: { model, systemPrompt: ["test"], messages: seed, tools } });
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -554,6 +559,7 @@ describe("experimental context management", () => {
 			initialState: { model, systemPrompt: ["test"], messages: seed, tools },
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			settings,
@@ -596,6 +602,7 @@ describe("experimental context management", () => {
 			const { tools } = createRolloverTools(manager, settings);
 			const agent = new Agent({ initialState: { model, systemPrompt: ["test"], messages: seed, tools } });
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: manager,
 				settings,
@@ -644,10 +651,18 @@ describe("experimental context management", () => {
 				runtime,
 				"experimental-abort",
 			);
-			const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), manager, modelRegistry);
+			const extensionRunner = new ExtensionRunner(
+				[extension],
+				runtime,
+				tempDir.path(),
+				manager,
+				modelRegistry,
+				"main",
+			);
 			const { tools } = createRolloverTools(manager, settings);
 			const agent = new Agent({ initialState: { model, systemPrompt: ["test"], messages: seed, tools } });
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: manager,
 				settings,

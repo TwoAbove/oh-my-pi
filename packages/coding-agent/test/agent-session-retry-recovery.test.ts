@@ -201,6 +201,7 @@ describe("AgentSession retry recovery", () => {
 
 		const sessionManager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), "sessions"));
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -389,6 +390,7 @@ describe("AgentSession retry recovery", () => {
 
 		const sessionManager = SessionManager.inMemory();
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,
@@ -447,6 +449,7 @@ describe("AgentSession retry recovery", () => {
 
 		const sessionManager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), "sessions"));
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

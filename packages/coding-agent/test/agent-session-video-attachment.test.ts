@@ -35,6 +35,7 @@ describe("AgentSession video attachments", () => {
 			streamFn: createMockModel({ responses: [{ content: ["Done"] }] }).stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),

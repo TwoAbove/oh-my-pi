@@ -44,6 +44,7 @@ describe("AgentSession shake", () => {
 
 		const agent = new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } });
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": true, "compaction.autoContinue": false }),

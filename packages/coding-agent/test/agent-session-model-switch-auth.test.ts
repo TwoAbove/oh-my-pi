@@ -64,6 +64,7 @@ describe("AgentSession model switch auth pre-flight", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

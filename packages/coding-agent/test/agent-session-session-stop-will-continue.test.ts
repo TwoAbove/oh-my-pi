@@ -91,6 +91,7 @@ describe("AgentSession session_stop willContinue", () => {
 		} as unknown as ExtensionRunner;
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

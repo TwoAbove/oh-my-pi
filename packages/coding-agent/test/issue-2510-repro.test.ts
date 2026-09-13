@@ -39,6 +39,7 @@ describe("issue #2510 — /plan toggles plan → plan_paused → none", () => {
 		if (!defaultModel) throw new Error("Expected claude-sonnet-4-5 in registry");
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: defaultModel,

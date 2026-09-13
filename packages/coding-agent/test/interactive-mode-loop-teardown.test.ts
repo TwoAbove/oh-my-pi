@@ -44,6 +44,7 @@ describe("InteractiveMode shutdown during a loop condition gate", () => {
 		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("expected bundled model");
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["test"], tools: [], messages: [] } }),
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings: Settings.isolated(),

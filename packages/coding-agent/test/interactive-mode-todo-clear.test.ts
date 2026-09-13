@@ -35,6 +35,7 @@ describe("InteractiveMode todo HUD persistence", () => {
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		eventBus = new EventBus();
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -158,6 +159,7 @@ describe("InteractiveMode todo HUD persistence", () => {
 		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		const focusedSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),
@@ -255,6 +257,7 @@ describe("InteractiveMode todo HUD persistence", () => {
 		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		const focusedSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),
@@ -331,6 +334,7 @@ describe("InteractiveMode todo HUD persistence", () => {
 		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		const workerSession = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),
@@ -594,6 +598,7 @@ describe("InteractiveMode todo HUD anchor", () => {
 		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),

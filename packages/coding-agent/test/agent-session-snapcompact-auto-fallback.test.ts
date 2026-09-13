@@ -53,6 +53,7 @@ async function createHarness(modelRegistry: ModelRegistry, options: HarnessOptio
 		modelRoles: { vision: "aimlapi/claude-sonnet-4-5-20250929" },
 	});
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

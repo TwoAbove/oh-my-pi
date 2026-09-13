@@ -84,7 +84,7 @@ describe("AgentSession eager task prelude", () => {
 		settingsOverride: Record<string, unknown> = {},
 		agentId?: string,
 		taskWireName?: string,
-		agentKind?: "main" | "sub",
+		agentKind: "main" | "sub" = "main",
 	): Harness {
 		const observedCalls: ObservedPromptCall[] = [];
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");

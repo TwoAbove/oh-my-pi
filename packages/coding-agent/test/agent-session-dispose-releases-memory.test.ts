@@ -56,6 +56,7 @@ describe("AgentSession dispose releases retained memory", () => {
 			streamFn: mock.stream,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(tempDir.path()),
 			settings: Settings.isolated(),
@@ -201,9 +202,17 @@ describe("AgentSession dispose releases retained memory", () => {
 			runtime,
 			"block-message-end",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 
 		const current = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -287,8 +296,16 @@ describe("AgentSession dispose releases retained memory", () => {
 			runtime,
 			"slow-message-end",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 		const current = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -375,8 +392,16 @@ describe("AgentSession dispose releases retained memory", () => {
 			runtime,
 			"slow-message-end-file",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 		const current = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -553,8 +578,16 @@ describe("AgentSession dispose releases retained memory", () => {
 			runtime,
 			"block-agent-end",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 		const current = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),

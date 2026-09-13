@@ -51,6 +51,7 @@ async function createMagicKeywordSession(
 	});
 	const settings = Settings.isolated();
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager: SessionManager.inMemory(),
 		settings,

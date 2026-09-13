@@ -28,6 +28,7 @@ describe("plan mode thinking level", () => {
 		const sonnet = modelRegistry.find("anthropic", "claude-sonnet-4-5");
 		if (!sonnet) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model: sonnet, systemPrompt: ["Test"], tools: [], messages: [] },
 			}),

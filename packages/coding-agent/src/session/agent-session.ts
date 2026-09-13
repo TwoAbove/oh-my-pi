@@ -729,7 +729,7 @@ export class AgentSession {
 		| undefined;
 	// Agent identity (registry id) used for IRC routing and job ownership.
 	#agentId: string | undefined;
-	#agentKind: "main" | "sub" = "main";
+	#agentKind: "main" | "sub";
 	#scoutAllowedBySpawnPolicy = true;
 	#providerSessionId: string | undefined;
 	#freshProviderSessionId: string | undefined;
@@ -1740,7 +1740,7 @@ export class AgentSession {
 		this.#streamingEditGuard = new StreamingEditGuard(streamGuardsHost);
 		this.#loopGuards = new LoopGuards(streamGuardsHost);
 		this.#agentId = config.agentId;
-		this.#agentKind = config.agentKind ?? "main";
+		this.#agentKind = config.agentKind;
 		this.#scoutAllowedBySpawnPolicy = config.scoutAllowedBySpawnPolicy ?? true;
 		this.#providerSessionId = config.providerSessionId;
 		this.#inheritedProviderPromptCacheKey =
@@ -7037,6 +7037,7 @@ export class AgentSession {
 			cwd: this.sessionManager.getCwd(),
 			sessionManager: this.sessionManager,
 			modelRegistry: this.#modelRegistry,
+			agentKind: this.#agentKind,
 			isProjectTrusted: () => true,
 
 			model: this.model ?? undefined,

@@ -193,6 +193,7 @@ describe("extension provider registration rollback", () => {
 				process.cwd(),
 				SessionManager.inMemory(),
 				modelRegistry,
+				"main",
 			);
 			runner.initialize(
 				{

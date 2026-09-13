@@ -120,6 +120,7 @@ describe("extension autocomplete provider API (#4919)", () => {
 	function createHarness(): { mode: InteractiveMode; session: AgentSession } {
 		const manager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), `active-${Bun.nanoseconds()}`));
 		const created = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -184,6 +185,7 @@ export default function (pi) {
 			tempDir.path(),
 			SessionManager.inMemory(),
 			registry,
+			"main",
 		);
 		const surfaced: string[] = [];
 		runner.onError(error => {

@@ -43,6 +43,7 @@ test("keeps Gemini 3.6 advisor context and accepts a silent review", async () =>
 		streamSimple(requestModel, context, { ...options, fetch: fetchMock });
 	const agent = new Agent({ initialState: { model, systemPrompt: ["Primary"], tools: [] } });
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager: SessionManager.create(temp.path(), temp.path()),
 		settings: Settings.isolated({ "compaction.enabled": false }),

@@ -104,7 +104,14 @@ describe("ExtensionRunner", () => {
 		const movableSessionManager = SessionManager.inMemory(dirA);
 
 		const result = await loadTestExtensions();
-		const runner = new ExtensionRunner(result.extensions, result.runtime, dirA, movableSessionManager, modelRegistry);
+		const runner = new ExtensionRunner(
+			result.extensions,
+			result.runtime,
+			dirA,
+			movableSessionManager,
+			modelRegistry,
+			"main",
+		);
 
 		expect(runner.cwd).toBe(dirA);
 		expect(runner.createContext().cwd).toBe(dirA);
@@ -123,6 +130,7 @@ describe("ExtensionRunner", () => {
 			tempDir.path(),
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		const actions = {
 			sendMessage: () => {},
@@ -170,6 +178,7 @@ describe("ExtensionRunner", () => {
 			tempDir.path(),
 			sessionManager,
 			modelRegistry,
+			"main",
 		);
 		const usage = { tokens: 1200, contextWindow: 8000, percent: 15 };
 		const compact = vi.fn(async () => {});
@@ -228,6 +237,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const shortcuts = runner.getShortcuts();
 
@@ -257,6 +267,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const shortcuts = runner.getShortcuts();
 
@@ -290,6 +301,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const shortcuts = runner.getShortcuts();
 
@@ -329,6 +341,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const shortcuts = runner.getShortcuts();
 
@@ -364,6 +377,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const tools = runner.getAllRegisteredTools();
 
@@ -392,6 +406,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const commands = runner.getRegisteredCommands();
 
@@ -417,6 +432,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const cmd = runner.getCommand("my-cmd");
@@ -449,6 +465,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const commands = runner.getRegisteredCommands();
@@ -478,6 +495,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const errors: Array<{ extensionPath: string; event: string; error: string }> = [];
@@ -510,6 +528,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const renderer = runner.getMessageRenderer("my-type");
@@ -534,6 +553,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			expect(runner.getAssistantThinkingRenderers().length).toBe(1);
@@ -572,6 +592,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const [definition] = runner.getComposerShapes();
@@ -599,6 +620,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const flags = runner.getFlags();
 
@@ -623,6 +645,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			// Setting a flag value should not throw
@@ -667,6 +690,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.initialize(
 				{
@@ -733,6 +757,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const payload = await runner.emitBeforeProviderRequest({ chain: ["base"] });
@@ -765,6 +790,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const errors: Array<{ extensionPath: string; event: string; error: string }> = [];
 			runner.onError(err => {
@@ -819,6 +845,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const errors: Array<{ extensionPath: string; event: string; error: string }> = [];
 			runner.onError(err => {
@@ -882,6 +909,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.initialize(
 				{
@@ -959,6 +987,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const completedMessage: AgentMessage = {
 				role: "assistant",
@@ -1030,6 +1059,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const errors: ExtensionError[] = [];
 			runner.onError(error => errors.push(error));
@@ -1102,6 +1132,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const controller = new AbortController();
 			runner.initialize(
@@ -1174,6 +1205,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const completedMessage: AgentMessage = {
 				role: "assistant",
@@ -1237,6 +1269,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const chained = await runner.emitToolResult({
@@ -1291,6 +1324,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const chained = await runner.emitToolResult({
@@ -1352,7 +1386,14 @@ describe("ExtensionRunner", () => {
 		const runnerFor = async (extCode: string): Promise<ExtensionRunner> => {
 			fs.writeFileSync(path.join(extensionsDir, "rewrite.ts"), extCode);
 			const result = await loadTestExtensions();
-			return new ExtensionRunner(result.extensions, result.runtime, tempDir.path(), sessionManager, modelRegistry);
+			return new ExtensionRunner(
+				result.extensions,
+				result.runtime,
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+				"main",
+			);
 		};
 
 		it("surfaces replacement content while keeping the call an error", async () => {
@@ -1499,6 +1540,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
 			const errors: Array<{ extensionPath: string; event: string; error: string }> = [];
@@ -1557,6 +1599,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.onToolRegistered(() => Promise.withResolvers<void>().promise);
 			const errors: ExtensionError[] = [];
@@ -1598,6 +1641,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 				undefined,
 				Settings.isolated({ "extensionHandlers.toolCallTimeoutMs": 10 }),
 			);
@@ -1670,6 +1714,7 @@ describe("ExtensionRunner", () => {
 						tempDir.path(),
 						sessionManager,
 						modelRegistry,
+						"main",
 						undefined,
 						Settings.isolated({ "extensionHandlers.toolCallTimeoutMs": configuredTimeout }),
 					);
@@ -1730,6 +1775,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.onToolRegistered(async () => {
 				throw new Error("expected tool-call registration failure");
@@ -1792,6 +1838,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.onToolRegistered(() => Promise.withResolvers<void>().promise);
 			const extension = loaded.extensions[0];
@@ -1841,6 +1888,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const dialog = Promise.withResolvers<boolean>();
 			const handlerStarted = Promise.withResolvers<void>();
@@ -1951,6 +1999,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const factoryStarted = Promise.withResolvers<void>();
 			const notify: ExtensionUIContext["notify"] = message => {
@@ -2018,6 +2067,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			let dialogSignal: AbortSignal | undefined;
 			const dialog = Promise.withResolvers<boolean>();
@@ -2085,6 +2135,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 				() => ({
 					status: async () => ({
 						backend: "mnemopi",
@@ -2177,6 +2228,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const serviceTiers = { openai: "priority" as const };
 			const snapshots: unknown[] = [];
@@ -2255,6 +2307,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.initialize(
 				{
@@ -2404,6 +2457,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const select = vi.fn(async () => {
 				events.push({ type: "ui_select" });
@@ -2451,6 +2505,7 @@ describe("ExtensionRunner", () => {
 					tempDir.path(),
 					sessionManager,
 					modelRegistry,
+					"main",
 				);
 				const preview = Promise.withResolvers<void>();
 				const order: string[] = [];
@@ -2521,6 +2576,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			initializeRunner(runner, async () => "Deny");
 
@@ -2570,6 +2626,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			initializeRunner(runner, async () => {
 				throw new Error("dialog aborted");
@@ -2626,6 +2683,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			const wrapper = new ExtensionToolWrapper(approvalTool, runner);
@@ -2692,6 +2750,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createHashlineEditTool(), runner);
 
@@ -2753,6 +2812,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createHashlineEditTool(), runner);
 
@@ -2792,6 +2852,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createHashlineEditTool(), runner);
 
@@ -2835,6 +2896,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createHashlineEditTool(), runner);
 
@@ -2891,6 +2953,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 
@@ -2930,6 +2993,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 
@@ -3021,6 +3085,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createArgGatedTool(recordPath), runner);
 
@@ -3052,6 +3117,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createArgGatedTool(recordPath), runner);
 
@@ -3094,6 +3160,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 
@@ -3128,6 +3195,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			let promptedWith = "";
 			const select = vi.fn(async (title: string) => {
@@ -3190,6 +3258,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 
@@ -3229,6 +3298,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 			const xdevContext = {
@@ -3297,6 +3367,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const tool = createRecordingTool(recordPath);
 			tool.approval = args =>
@@ -3347,6 +3418,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const select = vi.fn(async () => {
 				order.push("ui_select");
@@ -3393,6 +3465,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			expect(runner.hasHandlers("tool_call")).toBe(true);
@@ -3421,6 +3494,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			// createContext is the per-event allocation the fast path defers; spying on
@@ -3476,6 +3550,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			await runner.emit({ type: "credential_disabled", provider: "anthropic", disabledCause: "invalid_grant" });
@@ -3521,6 +3596,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const errors: Array<{ extensionPath: string; event: string; error: string }> = [];
 			runner.onError(err => {
@@ -3548,6 +3624,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			expect(runner.hasHandlers("credential_disabled")).toBe(false);
@@ -3579,6 +3656,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			// Push 33 events while uninitialized — the 1st should be dropped.
@@ -3657,6 +3735,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.initialize(
 				{
@@ -3737,6 +3816,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 
 			// Push 101 events while uninitialized — the 1st should be dropped, next 100 buffered.
@@ -3801,6 +3881,7 @@ describe("ExtensionRunner", () => {
 					tempDir.path(),
 					sessionManager,
 					modelRegistry,
+					"main",
 				);
 				const errors: ExtensionError[] = [];
 				runner.onError(err => errors.push(err));
@@ -3833,6 +3914,7 @@ describe("ExtensionRunner", () => {
 					tempDir.path(),
 					sessionManager,
 					modelRegistry,
+					"main",
 				);
 				const errors: ExtensionError[] = [];
 				runner.onError(err => errors.push(err));
@@ -3859,6 +3941,7 @@ describe("ExtensionRunner", () => {
 					tempDir.path(),
 					sessionManager,
 					modelRegistry,
+					"main",
 				);
 				const ctx = runner.createContext();
 				let ticks = 0;
@@ -3886,6 +3969,7 @@ describe("ExtensionRunner", () => {
 					tempDir.path(),
 					sessionManager,
 					modelRegistry,
+					"main",
 				);
 				const ctx = runner.createContext();
 				let intervalTicks = 0;
@@ -3933,6 +4017,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			runner.setNativeToolResolver(name =>
 				name === native.name ? { tool: native, makeContext: () => ({}) as never } : undefined,
@@ -4011,7 +4096,14 @@ describe("ExtensionRunner", () => {
 				flags: new Map(),
 				shortcuts: new Map(),
 			};
-			return new ExtensionRunner([extension], new ExtensionRuntime(), tempDir.path(), sessionManager, modelRegistry);
+			return new ExtensionRunner(
+				[extension],
+				new ExtensionRuntime(),
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+				"main",
+			);
 		};
 
 		it("applies image-only removal independently of text", async () => {

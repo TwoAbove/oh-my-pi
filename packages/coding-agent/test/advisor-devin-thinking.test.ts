@@ -84,6 +84,7 @@ describe("AgentSession advisor descriptor thinking level", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings,

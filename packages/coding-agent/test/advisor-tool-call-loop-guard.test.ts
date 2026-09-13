@@ -109,6 +109,7 @@ describe("advisor tool-call loop guard", () => {
 			...guardSettings,
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				getApiKey: () => "test-key",
 				initialState: { model: primaryMock, systemPrompt: [], tools: [] },

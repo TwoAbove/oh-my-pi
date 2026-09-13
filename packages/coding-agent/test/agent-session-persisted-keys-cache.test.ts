@@ -49,6 +49,7 @@ describe("AgentSession persistence-keys cache", () => {
 		sessionManager = SessionManager.create(tempDir, tempDir);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),

@@ -84,6 +84,7 @@ describe("Context usage consolidation", () => {
 		});
 
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated({

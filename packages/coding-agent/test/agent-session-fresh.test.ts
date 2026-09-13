@@ -49,6 +49,7 @@ async function createFreshHarness(): Promise<FreshHarness> {
 		},
 	});
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings: Settings.isolated(),

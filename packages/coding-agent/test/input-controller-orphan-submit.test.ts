@@ -185,6 +185,7 @@ describe("InputController orphaned submit", () => {
 				},
 			});
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.create(tempDir.path(), tempDir.path()),
 				settings: Settings.isolated({}),
@@ -298,6 +299,7 @@ describe("InputController orphaned submit", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 				undefined,
 				settings,
 			);
@@ -310,6 +312,7 @@ describe("InputController orphaned submit", () => {
 				},
 			});
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager,
 				settings,

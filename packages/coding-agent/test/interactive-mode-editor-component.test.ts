@@ -35,6 +35,7 @@ describe("InteractiveMode.setEditorComponent", () => {
 		}
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,

@@ -188,6 +188,7 @@ describe("AgentSession model-change prompt refresh", () => {
 			initialState: { model, systemPrompt: ["initial"], tools: [], messages: [] },
 		});
 		const created = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

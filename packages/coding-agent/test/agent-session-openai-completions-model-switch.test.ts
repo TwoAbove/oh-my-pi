@@ -65,6 +65,7 @@ describe("AgentSession openai-completions provider session eviction", () => {
 			},
 		});
 		return new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),

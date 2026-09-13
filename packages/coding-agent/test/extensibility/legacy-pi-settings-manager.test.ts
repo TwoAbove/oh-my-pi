@@ -145,6 +145,7 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 				projectDir,
 				SessionManager.inMemory(projectDir),
 				new ModelRegistry(authStorage),
+				"main",
 				undefined,
 				sdkSettings,
 			);
@@ -196,6 +197,7 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 				projectDir,
 				SessionManager.inMemory(projectDir),
 				new ModelRegistry(authStorage),
+				"main",
 				undefined,
 				sdkSettings,
 			);
@@ -252,6 +254,7 @@ describe("legacy pi SettingsManager shim (issue #10397)", () => {
 				projectDir,
 				SessionManager.inMemory(projectDir),
 				new ModelRegistry(authStorage),
+				"main",
 				undefined,
 				sdkSettings,
 			);

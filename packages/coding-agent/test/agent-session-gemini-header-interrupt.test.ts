@@ -185,7 +185,13 @@ describe("AgentSession Gemini header-runaway interrupt", () => {
 			...overrides,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager: SessionManager.inMemory(),
+			settings,
+			modelRegistry,
+		});
 	}
 
 	it("interrupts the reasoning runaway, injects a tool-call reminder, and continues", async () => {

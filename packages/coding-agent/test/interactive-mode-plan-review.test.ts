@@ -101,6 +101,7 @@ describe("InteractiveMode plan review rendering", () => {
 		}
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model,
@@ -746,6 +747,7 @@ describe("InteractiveMode plan review rendering", () => {
 			throw new Error("Expected test models with context windows");
 		}
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: {
 					model: executionModel,

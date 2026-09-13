@@ -82,6 +82,7 @@ async function createGoalHarness(shared: SharedFixture): Promise<GoalHarness> {
 	const toolRegistry = new Map<string, Tool>(initialTools.map(tool => [tool.name, tool] as const));
 
 	const session = new AgentSession({
+		agentKind: "main",
 		agent: new Agent({
 			initialState: {
 				model,

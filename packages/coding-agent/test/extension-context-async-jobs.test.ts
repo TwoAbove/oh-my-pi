@@ -14,6 +14,7 @@ function createRunner(getAsyncJobSnapshot?: () => AsyncJobSnapshot | null): Exte
 		"/tmp",
 		{ getCwd: () => "/tmp" } as never,
 		{} as never,
+		"main",
 		undefined,
 		undefined,
 		undefined,
