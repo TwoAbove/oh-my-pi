@@ -3466,7 +3466,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#pendingGoalContinuationTurns--;
 			const activity = this.#goalContinuationActivity(event.messages);
 			this.#goalSuppressNextContinuation =
-				activity.length === 0 || activity === this.#previousGoalContinuationActivity;
+				activity.length > 0 && activity === this.#previousGoalContinuationActivity;
 			this.#previousGoalContinuationActivity = activity;
 		} else {
 			this.#resetGoalContinuationSuppression();
