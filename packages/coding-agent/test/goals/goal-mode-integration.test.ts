@@ -1,14 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { GoalTool } from "@oh-my-pi/pi-coding-agent/goals/tools/goal-tool";
 import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
 import { initTheme } from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { normalizeCustomMessagePayload } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -465,6 +465,62 @@ describe("InteractiveMode goal mode integration", () => {
 		expect(message?.customType).toBe("goal-mode-context");
 		expect(content).not.toContain("<todo_context>");
 		expect(content).not.toContain("Run focused checks");
+	});
+
+	it("continues an active goal after a synthetic turn ends with prose and no tools", async () => {
+		const subscribe = vi.spyOn(harness.session, "subscribe");
+		await harness.mode.init({ suppressWelcomeIntro: true });
+		const emit = async (event: AgentSessionEvent) => {
+			for (const [listener] of subscribe.mock.calls) listener(event);
+			await waitForMicrotasks();
+		};
+		await harness.mode.handleGoalModeCommand("Ship the release");
+
+		vi.useFakeTimers();
+		const first = await armInputWaiter(harness.mode);
+		vi.advanceTimersByTime(800);
+		await waitForMicrotasks();
+		const input = first.getResolvedInput();
+		expect(input?.customType).toBe("goal-continuation");
+		if (!input) throw new Error("Expected synthetic goal continuation");
+		expect(harness.mode.markPendingSubmissionStarted(input)).toBe(true);
+		await emit({ type: "agent_start" });
+		const message: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "text", text: "I still need to check the release." }],
+			api: shared.model.api,
+			provider: shared.model.provider,
+			model: shared.model.id,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: Date.now(),
+		};
+		await emit({ type: "message_start", message });
+		await emit({ type: "message_end", message });
+		await emit({ type: "agent_end", messages: [message] });
+		harness.mode.finishPendingSubmission(input);
+		expect(harness.session.getGoalModeState()).toMatchObject({ enabled: true, goal: { status: "active" } });
+
+		const next = await armInputWaiter(harness.mode);
+		try {
+			vi.advanceTimersByTime(800);
+			await waitForMicrotasks();
+			expect(next.getResolvedInput()).toMatchObject({ customType: "goal-continuation", display: false });
+		} finally {
+			if (!next.getResolvedInput()) {
+				harness.mode.onInputCallback?.(harness.mode.startPendingSubmission({ text: "cleanup" }));
+			}
+			await next.inputPromise;
+			const pending = next.getResolvedInput();
+			if (pending) harness.mode.finishPendingSubmission(pending);
+		}
 	});
 
 	it("drops a goal continuation tick while the agent is streaming", async () => {
