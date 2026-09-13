@@ -53,6 +53,8 @@ import {
 	loadPuppeteerInWorker,
 } from "./launch";
 import { extractReadableFromHtml, type ReadableFormat } from "./readable";
+import { RetainedViewCapture } from "./retained-view";
+import type { BrowserViewReference } from "./view-types";
 
 import { cloneSafe, RunOutput } from "./run-output";
 import type {
@@ -246,6 +248,7 @@ interface TabApi {
 	readonly signal?: AbortSignal;
 	url(): string;
 	title(): Promise<string>;
+	view(): BrowserViewReference | null;
 	goto(
 		url: string,
 		opts?: { waitUntil?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2" },
@@ -966,8 +969,11 @@ interface ActiveRun {
 	id: string;
 	ac: AbortController;
 	signal: AbortSignal;
+	deadlineAt: number;
 	output: RunOutput;
 	screenshots: ScreenshotResult[];
+	views: BrowserViewReference[];
+	captures: Set<Promise<unknown>>;
 	pendingTools: Map<string, { resolve(value: unknown): void; reject(error: Error): void }>;
 	rejectionOwner: object;
 	floatingRejections: unknown[];
@@ -1026,6 +1032,8 @@ export class WorkerCore {
 	#dialogPolicy?: DialogPolicy;
 	#dialogHandler?: (dialog: Dialog) => void;
 	#openDialog?: OpenDialogInfo;
+	#retained?: RetainedViewCapture;
+	#opDeadlines = new WeakMap<AbortSignal, number>();
 
 	constructor(transport: Transport, isolated: boolean) {
 		this.#transport = transport;
@@ -1169,6 +1177,10 @@ export class WorkerCore {
 				// IntersectionObserver, and input acknowledgements. Keep owned tabs
 				// interactive without raising a window; explicit settle-freeze still applies.
 				await this.#page.emulateFocusedPage(true);
+			}
+			if (payload.retainViews) {
+				this.#targetId = await targetIdForPage(this.#page);
+				this.#retained = await RetainedViewCapture.start(this.#page, payload.safeDir, this.#targetId);
 			}
 			if (payload.url) {
 				await this.#page.goto(payload.url, {
@@ -1324,8 +1336,11 @@ export class WorkerCore {
 			id: msg.id,
 			ac,
 			signal,
+			deadlineAt: Date.now() + msg.timeoutMs,
 			output,
 			screenshots,
+			views: [],
+			captures: new Set(),
 			pendingTools: new Map(),
 			rejectionOwner: {},
 			floatingRejections: [],
@@ -1427,6 +1442,7 @@ export class WorkerCore {
 		} finally {
 			runAc.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Browser run ended")));
 			await Bun.sleep(0);
+			await Promise.allSettled(active.captures);
 			try {
 				await runPage?.cleanup();
 			} catch (error) {
@@ -1441,7 +1457,7 @@ export class WorkerCore {
 				type: "result",
 				id: msg.id,
 				ok: false,
-				error: errorPayload(failure.error, recoverTab),
+				error: { ...errorPayload(failure.error, recoverTab), views: active.views },
 			});
 			return;
 		}
@@ -1455,6 +1471,7 @@ export class WorkerCore {
 					displays: output.finish(),
 					returnValue: cloneSafe(returnValue),
 					screenshots,
+					views: active.views,
 					recoverTab: recoverTab || undefined,
 				},
 			});
@@ -1498,6 +1515,55 @@ export class WorkerCore {
 		return await promise;
 	}
 
+	async #retain<T>(
+		active: ActiveRun,
+		signal: AbortSignal,
+		format: ReadableFormat = "markdown",
+		inspect?: () => Promise<T>,
+		screenshotOptions?: ScreenshotOptions,
+	) {
+		if (!this.#retained) return undefined;
+		const captureId = crypto.randomUUID();
+		const cancel = () => this.#transport.send({ type: "view-cancel", runId: active.id, captureId });
+		signal.addEventListener("abort", cancel, { once: true });
+		const capture = this.#retained.capture(
+			async (action, bundleId) => {
+				if (action !== "discard") throwIfAborted(signal);
+				const id = `tab-view-${active.id}-${crypto.randomUUID()}`;
+				const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+				active.pendingTools.set(id, { resolve, reject });
+				this.#transport.send({
+					type: "view-call",
+					id,
+					runId: active.id,
+					captureId,
+					deadlineAt: this.#opDeadlines.get(signal),
+					action,
+					bundleId,
+				});
+				return await promise;
+			},
+			signal,
+			format,
+			{
+				inspect,
+				screenshot:
+					screenshotOptions === undefined ? undefined : () => this.#screenshotBytes(signal, screenshotOptions),
+			},
+		);
+		active.captures.add(capture);
+		let result;
+		try {
+			result = await capture;
+		} finally {
+			signal.removeEventListener("abort", cancel);
+			active.captures.delete(capture);
+		}
+		active.views.push(result.reference);
+		active.output.push({ type: "text", text: `Saved view: ${result.reference.artifact}` });
+		return result;
+	}
+
 	#deliverToolReply(id: string, reply: ToolReply): void {
 		const active = this.#active;
 		if (!active) return;
@@ -1532,6 +1598,10 @@ export class WorkerCore {
 		const capped = Number.isFinite(perOpTimeoutMs) && perOpTimeoutMs > 0;
 		const opTimeout = capped ? AbortSignal.timeout(perOpTimeoutMs) : undefined;
 		const opSignal = opTimeout ? AbortSignal.any([cellSignal, opTimeout]) : cellSignal;
+		this.#opDeadlines.set(
+			opSignal,
+			capped ? Math.min(active.deadlineAt, Date.now() + perOpTimeoutMs) : active.deadlineAt,
+		);
 		const selector = opts?.selector;
 		const watchdog =
 			selector !== undefined && opts?.zeroMatchAfterMs !== undefined && parseAriaRefSelector(selector) === null
@@ -1662,6 +1732,7 @@ export class WorkerCore {
 			signal,
 			url: () => page.url(),
 			title: () => op("tab.title()", INF, sig => untilAborted(sig, () => page.title())),
+			view: () => this.#retained?.latest ?? null,
 			goto: (url, opts) =>
 				op(`tab.goto(${JSON.stringify(url)})`, INF, async sig => {
 					this.#clearElementCache();
@@ -1684,37 +1755,60 @@ export class WorkerCore {
 						throw err;
 					}
 				}),
-			observe: opts => op("tab.observe()", quickOpMs, sig => this.#collectObservation({ ...opts, signal: sig })),
+			observe: opts =>
+				op("tab.observe()", quickOpMs, async sig => {
+					const inspect = () => this.#collectObservation({ ...opts, signal: sig });
+					const retained = await this.#retain(active, sig, "markdown", inspect);
+					return retained ? retained.inspection! : await inspect();
+				}),
 			ariaSnapshot: (selector, opts) =>
 				op(
 					selector ? `tab.ariaSnapshot(${JSON.stringify(selector)})` : "tab.ariaSnapshot()",
 					quickOpMs,
 					async sig => {
-						let root: ElementHandle | null = null;
-						if (selector) {
-							root = (await untilAborted(sig, () =>
-								page.$(normalizeSelector(selector)),
-							)) as ElementHandle | null;
-							if (!root)
-								throw new ToolError(
-									`tab.ariaSnapshot: selector ${JSON.stringify(selector)} matched no element`,
-								);
-						}
-						try {
-							return await untilAborted(sig, () => captureAriaSnapshot(page, root, opts));
-						} finally {
-							await root?.dispose().catch(() => undefined);
-						}
+						const inspect = async () => {
+							let root: ElementHandle | null = null;
+							if (selector) {
+								root = (await untilAborted(sig, () =>
+									page.$(normalizeSelector(selector)),
+								)) as ElementHandle | null;
+								if (!root)
+									throw new ToolError(
+										`tab.ariaSnapshot: selector ${JSON.stringify(selector)} matched no element`,
+									);
+							}
+							try {
+								return await untilAborted(sig, () => captureAriaSnapshot(page, root, opts));
+							} finally {
+								await root?.dispose().catch(() => undefined);
+							}
+						};
+						const retained = await this.#retain(active, sig, "markdown", inspect);
+						return retained ? retained.inspection! : await inspect();
 					},
 				),
 			screenshot: opts =>
-				op(describeScreenshot(opts), quickOpMs, sig =>
-					this.#captureScreenshot(session, output, screenshots, sig, opts),
-				),
+				op(describeScreenshot(opts), quickOpMs, async sig => {
+					const retained = await this.#retain(active, sig, "markdown", undefined, opts ?? {});
+					return await this.#captureScreenshot(
+						session,
+						output,
+						screenshots,
+						sig,
+						opts,
+						retained ? { screenshot: retained.screenshot!, screenshotPath: retained.screenshotPath! } : undefined,
+					);
+				}),
 			extract: (format = "markdown") =>
 				op(`tab.extract(${JSON.stringify(format)})`, quickOpMs, async sig => {
-					const html = (await untilAborted(sig, () => page.content())) as string;
-					const result = await extractReadableFromHtml(html, page.url(), format);
+					const retained = await this.#retain(active, sig, format);
+					const result =
+						retained ??
+						(await extractReadableFromHtml(
+							(await untilAborted(sig, () => page.content())) as string,
+							page.url(),
+							format,
+						));
 					if (!result) {
 						throw new ToolError(
 							`tab.extract(${JSON.stringify(format)}) found no readable content on ${page.url()}`,
@@ -1954,13 +2048,7 @@ export class WorkerCore {
 		};
 	}
 
-	async #captureScreenshot(
-		session: SessionSnapshot,
-		output: RunOutput,
-		screenshots: ScreenshotResult[],
-		signal: AbortSignal | undefined,
-		opts: ScreenshotOptions = {},
-	): Promise<string> {
+	async #screenshotBytes(signal: AbortSignal | undefined, opts: ScreenshotOptions = {}): Promise<Buffer> {
 		const page = this.#requirePage();
 		// Multiple tabs can share one Chromium (sibling headless tabs on a shared
 		// endpoint, cdp/app attach). CDP `Page.captureScreenshot` reads the
@@ -1975,7 +2063,6 @@ export class WorkerCore {
 		await preparePageForScreenshot(page, signal, this.#activateForScreenshot);
 		const fullPage = opts.selector ? false : (opts.fullPage ?? false);
 		const captureType = "png";
-		const captureMime = "image/png" as const;
 		let buffer: Buffer;
 		if (opts.selector) {
 			const handle =
@@ -2005,11 +2092,26 @@ export class WorkerCore {
 		} else {
 			buffer = (await untilAborted(signal, () => page.screenshot({ type: captureType, fullPage }))) as Buffer;
 		}
+		return buffer;
+	}
+
+	async #captureScreenshot(
+		session: SessionSnapshot,
+		output: RunOutput,
+		screenshots: ScreenshotResult[],
+		signal: AbortSignal | undefined,
+		opts: ScreenshotOptions = {},
+		captured?: { screenshot: Uint8Array; screenshotPath: string },
+	): Promise<string> {
+		const buffer = captured
+			? Buffer.from(captured.screenshot.buffer, captured.screenshot.byteOffset, captured.screenshot.byteLength)
+			: await this.#screenshotBytes(signal, opts);
+		const captureMime = "image/png" as const;
 		const resized = await resizeImage(
 			{ type: "image", data: buffer.toBase64(), mimeType: captureMime },
 			{ maxWidth: 1024, maxHeight: 1024, maxBytes: 150 * 1024, jpegQuality: 70, excludeWebP: session.excludeWebP },
 		);
-		const saveFullRes = !!session.browserScreenshotDir;
+		const saveFullRes = !!captured || !!session.browserScreenshotDir;
 		const savedBuffer = saveFullRes ? buffer : resized.buffer;
 		const savedMimeType = saveFullRes ? captureMime : resized.mimeType;
 		const ext = savedMimeType === "image/webp" ? "webp" : savedMimeType === "image/jpeg" ? "jpg" : "png";
@@ -2018,15 +2120,17 @@ export class WorkerCore {
 					session.browserScreenshotDir,
 					`screenshot-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, -1)}.${ext}`,
 				)
-			: path.join(os.tmpdir(), `omp-sshots-${Snowflake.next()}.${ext}`);
-		await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-		await Bun.write(dest, savedBuffer);
+			: (captured?.screenshotPath ?? path.join(os.tmpdir(), `omp-sshots-${Snowflake.next()}.${ext}`));
+		if (dest !== captured?.screenshotPath) {
+			await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+			await Bun.write(dest, savedBuffer);
+		}
 		const info: ScreenshotResult = {
 			dest,
 			mimeType: savedMimeType,
 			bytes: savedBuffer.length,
-			width: resized.width,
-			height: resized.height,
+			width: saveFullRes ? resized.originalWidth : resized.width,
+			height: saveFullRes ? resized.originalHeight : resized.height,
 		};
 		screenshots.push(info);
 		if (!opts.silent) {
@@ -2268,6 +2372,9 @@ export class WorkerCore {
 		this.#clearElementCache();
 		const page = this.#page;
 		if (this.#dialogHandler && page && !page.isClosed()) page.off("dialog", this.#dialogHandler);
+		await this.#retained
+			?.close()
+			.catch(error => this.#log("warn", "Retained capture cleanup failed", { error: String(error) }));
 		if (this.#mode === "headless" && page && !page.isClosed()) await page.close().catch(() => undefined);
 		if (this.#browser?.connected) this.#browser.disconnect();
 		this.#transport.send({ type: "closed" });

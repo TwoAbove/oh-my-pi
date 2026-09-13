@@ -596,23 +596,24 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 			requestedTimeoutSec?: number;
 			notices?: readonly string[];
 			wallTimeMs?: number;
+			outputMode?: AgentToolContext["outputMode"];
 		} = {},
 	): Promise<AgentToolResult<BashToolDetails>> {
 		const exitCode = result.exitCode;
 		const failedExit = exitCode !== undefined && exitCode !== 0;
 
-		const outputLines = [this.#formatResultOutput(result)];
+		const outputLines = [options.outputMode === "programmatic" ? result.output : this.#formatResultOutput(result)];
 		const notices: string[] = [];
-		if (options.wallTimeMs !== undefined) {
+		if (options.outputMode !== "programmatic" && options.wallTimeMs !== undefined) {
 			notices.push(formatWallTimeNotice(options.wallTimeMs));
 		}
-		if (options.notices) {
+		if (options.outputMode !== "programmatic" && options.notices) {
 			for (const notice of options.notices) {
 				if (notice) notices.push(notice);
 			}
 		}
 		if (notices.length > 0) outputLines.push("", ...notices);
-		if (failedExit) outputLines.push("", formatExitCodeNotice(exitCode));
+		if (failedExit && options.outputMode !== "programmatic") outputLines.push("", formatExitCodeNotice(exitCode));
 		const outputText = outputLines.join("\n");
 
 		// Timeouts are not failures — the command ran its course. Return an error
@@ -658,10 +659,13 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 				timeoutSec === undefined ? "Command timed out" : `Command timed out after ${timeoutSec} seconds`;
 			// executeBash has already emitted this leading sink notice. PTY output
 			// has not, so provide the LLM-facing annotation exactly once.
-			if (!normalizeResultOutput(result).startsWith(`[${message}]\n`)) {
+			if (options.outputMode !== "programmatic" && !normalizeResultOutput(result).startsWith(`[${message}]\n`)) {
 				outputLines.push("", `[${message}]`);
 			}
-			const timeoutOutputText = await enforceInlineByteCap(outputLines.join("\n"), inlineCap);
+			const timeoutOutputText =
+				options.outputMode === "programmatic"
+					? outputLines.join("\n")
+					: await enforceInlineByteCap(outputLines.join("\n"), inlineCap);
 			return toolResult(details)
 				.content([{ type: "text", text: timeoutOutputText }, ...(result.images ?? [])])
 				.truncationFromSummary(result, { direction: "tail" })
@@ -673,7 +677,8 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 		this.#throwIfUnfinished(result, timeoutSec, outputText);
 
 		// No-op for already-bounded output; see `inlineCap` above.
-		const cappedOutputText = await enforceInlineByteCap(outputText, inlineCap);
+		const cappedOutputText =
+			options.outputMode === "programmatic" ? outputText : await enforceInlineByteCap(outputText, inlineCap);
 
 		const resultBuilder = toolResult(details)
 			.content([{ type: "text", text: cappedOutputText }, ...(result.images ?? [])])
@@ -728,6 +733,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 		notices?: readonly string[];
 		onUpdate?: AgentToolUpdateCallback<BashToolDetails>;
 		forwardUpdates: boolean;
+		outputMode?: AgentToolContext["outputMode"];
 	}): ManagedBashJobHandle {
 		const manager = this.session.asyncJobManager;
 		if (!manager) {
@@ -753,6 +759,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 						sessionKey: `${this.session.getSessionId?.() ?? ""}:async:${jobId}`,
 						timeout: options.timeoutMs ?? 0,
 						signal: runSignal,
+						outputMode: options.outputMode,
 						artifactPath,
 						artifactId,
 						onChunk: chunk => {
@@ -768,6 +775,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 						requestedTimeoutSec: options.requestedTimeoutSec,
 						notices: options.notices ?? [],
 						wallTimeMs,
+						outputMode: options.outputMode,
 					});
 					const finalText = this.#extractTextResult(finalResult);
 					latestText = finalText;
@@ -944,6 +952,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 				notices: pendingNotices,
 				onUpdate,
 				forwardUpdates: false,
+				outputMode: ctx?.outputMode,
 			});
 			return this.#buildBackgroundStartResult(job.jobId, "", timeoutSec, {
 				requestedTimeoutSec,
@@ -980,6 +989,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 				notices: pendingNotices,
 				onUpdate,
 				forwardUpdates: !startBackgrounded,
+				outputMode: ctx?.outputMode,
 			});
 			if (startBackgrounded) {
 				return this.#buildBackgroundStartResult(job.jobId, "", timeoutSec, {
@@ -1116,7 +1126,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 					env: bridgeEnv
 						? Object.entries(bridgeEnv).map(([name, value]) => ({ name, value: value as string }))
 						: undefined,
-					outputByteLimit: DEFAULT_MAX_BYTES,
+					outputByteLimit: ctx?.outputMode === "programmatic" ? undefined : DEFAULT_MAX_BYTES,
 				});
 				const createRaced = await Promise.race([
 					createP.then(createdHandle => ({ kind: "created" as const, handle: createdHandle })),
@@ -1144,6 +1154,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 						requestedTimeoutSec,
 						notices: pendingNotices,
 						wallTimeMs: performance.now() - bridgeWallTimeStart,
+						outputMode: ctx?.outputMode,
 					});
 				}
 
@@ -1194,9 +1205,22 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 						try {
 							current = await Promise.race([
 								handle.currentOutput(),
-								Bun.sleep(outputSnapshotGraceMs).then(() => lastPolledOutput),
+								Bun.sleep(outputSnapshotGraceMs).then(() => {
+									if (ctx?.outputMode === "programmatic") {
+										throw new ToolError(
+											"Client terminal final output snapshot timed out; complete producer data is unavailable.",
+										);
+									}
+									return lastPolledOutput;
+								}),
 							]);
 						} catch (error) {
+							if (ctx?.outputMode === "programmatic") {
+								throw new ToolError(
+									"Client terminal final output snapshot failed; complete producer data is unavailable.",
+									{ cause: error },
+								);
+							}
 							logger.warn("ACP terminal final output read failed", {
 								terminalId: handle.terminalId,
 								error,
@@ -1215,10 +1239,16 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 							outputBytes: decoded.text.length,
 							...(decoded.images.length > 0 ? { images: decoded.images } : {}),
 						};
+						if (ctx?.outputMode === "programmatic" && current.truncated) {
+							throw new ToolError(
+								"Client terminal truncated programmatic output; complete producer data is unavailable.",
+							);
+						}
 						return this.#buildCompletedResult(timedOutResult, timeoutSec, {
 							requestedTimeoutSec,
 							notices: pendingNotices,
 							wallTimeMs: performance.now() - bridgeWallTimeStart,
+							outputMode: ctx?.outputMode,
 						});
 					}
 
@@ -1248,9 +1278,22 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 				try {
 					finalOutput = await Promise.race([
 						handle.currentOutput(),
-						Bun.sleep(outputSnapshotGraceMs).then(() => lastPolledOutput),
+						Bun.sleep(outputSnapshotGraceMs).then(() => {
+							if (ctx?.outputMode === "programmatic") {
+								throw new ToolError(
+									"Client terminal final output snapshot timed out; complete producer data is unavailable.",
+								);
+							}
+							return lastPolledOutput;
+						}),
 					]);
 				} catch (error) {
+					if (ctx?.outputMode === "programmatic") {
+						throw new ToolError(
+							"Client terminal final output snapshot failed; complete producer data is unavailable.",
+							{ cause: error },
+						);
+					}
 					logger.warn("ACP terminal final output read failed", {
 						terminalId: handle.terminalId,
 						error,
@@ -1282,11 +1325,17 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 				const bridgeNotices: string[] = [];
 				if (finalOutput.truncated) bridgeNotices.push("(output truncated)");
 				for (const notice of pendingNotices) bridgeNotices.push(notice);
+				if (ctx?.outputMode === "programmatic" && finalOutput.truncated) {
+					throw new ToolError(
+						"Client terminal truncated programmatic output; complete producer data is unavailable.",
+					);
+				}
 
 				return this.#buildCompletedResult(bridgeResult, timeoutSec, {
 					requestedTimeoutSec,
 					notices: bridgeNotices,
 					wallTimeMs: performance.now() - bridgeWallTimeStart,
+					outputMode: ctx?.outputMode,
 				});
 			} finally {
 				clearTimeout(timeoutTimer);
@@ -1328,6 +1377,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 					env: backendPreflight?.env,
 					artifactPath,
 					artifactId,
+					outputMode: ctx?.outputMode,
 				})
 			: // executeBash runs its OWN direnv preflight internally — pass the RAW
 				// command here so the unset prefix is not applied twice.
@@ -1338,6 +1388,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 					signal,
 					artifactPath,
 					artifactId,
+					outputMode: ctx?.outputMode,
 					onChunk: streamTailUpdates(tailBuffer, onUpdate),
 					onMinimizedSave: originalText => saveBashOriginalArtifact(this.session, originalText),
 				});
@@ -1370,6 +1421,7 @@ export class BashTool implements AgentTool<typeof bashSchemaBase | typeof bashSc
 			requestedTimeoutSec,
 			notices: pendingNotices,
 			wallTimeMs,
+			outputMode: ctx?.outputMode,
 		});
 	}
 }

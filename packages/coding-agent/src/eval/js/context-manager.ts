@@ -292,12 +292,20 @@ export async function invokeJsTool(
  */
 export async function snapshotVmContext(options: {
 	sessionKey: string;
+	ownerId?: string;
 	cwd: string;
 	sessionId: string;
 	localRoots?: Record<string, string>;
 	timeoutMs?: number;
 }): Promise<ShadowSnapshot | null> {
-	const session = sessions.get(options.sessionKey);
+	const sessionKey = resolveOwnerScopedSessionKey({
+		baseKey: options.sessionKey,
+		ownerId: options.ownerId,
+		reset: false,
+		hasSession: key => sessions.has(key) || startingSessions.has(key),
+		getOwners: key => sessions.get(key) ?? startingSessions.get(key),
+	});
+	const session = sessions.get(sessionKey);
 	if (session?.state !== "alive") return null;
 	const id = `snapshot-${Snowflake.next()}`;
 	const deferred = Promise.withResolvers<Extract<WorkerOutbound, { type: "shadow-snapshot" }>>();
@@ -331,6 +339,7 @@ export interface JavaScriptShadowPlanningResult {
  */
 export async function shadowPlanIfPresent(options: {
 	sessionKey: string;
+	ownerId?: string;
 	cwd: string;
 	sessionId: string;
 	code: string;
@@ -356,6 +365,7 @@ export async function shadowPlanIfPresent(options: {
  */
 export async function runIfSnapshotMatches(options: {
 	sessionKey: string;
+	ownerId?: string;
 	sessionId: string;
 	cwd: string;
 	session: ToolSession;
@@ -366,7 +376,14 @@ export async function runIfSnapshotMatches(options: {
 	expectedRevision: number;
 	expectedDigest: string;
 }): Promise<{ value: unknown } | null> {
-	const session = sessions.get(options.sessionKey);
+	const sessionKey = resolveOwnerScopedSessionKey({
+		baseKey: options.sessionKey,
+		ownerId: options.ownerId,
+		reset: false,
+		hasSession: key => sessions.has(key) || startingSessions.has(key),
+		getOwners: key => sessions.get(key) ?? startingSessions.get(key),
+	});
+	const session = sessions.get(sessionKey);
 	if (session?.state !== "alive") return null;
 	try {
 		return await runOnce(session, options);

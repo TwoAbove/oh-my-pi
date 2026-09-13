@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { createTestToolContext } from "../helpers/tool-context";
 import { createContext, runInContext } from "node:vm";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
@@ -229,10 +230,12 @@ async function runWorker(
 }
 
 function toolSession(): ToolSession {
+	const context = createTestToolContext({ settings: Settings.isolated({ "computer.enabled": true }) });
 	return {
 		cwd: import.meta.dir,
 		hasUI: false,
-		settings: Settings.isolated({ "computer.enabled": true }),
+		settings: context.settings,
+		getToolContext: () => context,
 		getSessionFile: () => null,
 		getSessionSpawns: () => null,
 	};
@@ -243,6 +246,31 @@ afterAll(async () => {
 });
 
 describe("computer prelude", () => {
+	it("preserves complete displayed text for programmatic callers", async () => {
+		const text = `start\n${"é".repeat(100_000)}\nEND_SENTINEL`;
+		const session = toolSession();
+		const prelude = createComputerPrelude(session, () => ({
+			async run() {
+				return { displays: [{ type: "text" as const, text }], returnValue: text, screenshots: [] };
+			},
+			async capabilities() {
+				return undefined;
+			},
+			async close() {},
+		}));
+		const result = await prelude.invoke(
+			{ action: "run", code: "return text" },
+			{
+				session,
+				toolCallId: "programmatic-computer",
+				context: createTestToolContext({ outputMode: "programmatic" }),
+			},
+		);
+		expect(result.content).toEqual([{ type: "text", text }]);
+		expect(result.details).toMatchObject({ value: text });
+		await prelude.invoke({ action: "close" }, { session, toolCallId: "close-computer" });
+	});
+
 	it("validates action shapes and maps explicitly read-only runs to read approval", async () => {
 		const prelude = createComputerPrelude(toolSession(), () => ({
 			async run() {

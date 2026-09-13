@@ -11,11 +11,14 @@ import {
 	isPersistentShellCdCommand,
 } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import * as direnvModule from "@oh-my-pi/pi-coding-agent/exec/direnv";
+import { runInteractiveBashPty } from "@oh-my-pi/pi-coding-agent/tools/bash-interactive";
 import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-tui/tools/streaming-output";
 import * as shellSnapshot from "@oh-my-pi/pi-coding-agent/utils/shell-snapshot";
 import { encodeTerminalImage } from "@oh-my-pi/pi-coding-agent/utils/terminal-graphics";
 import type { Shell, ShellRunResult } from "@oh-my-pi/pi-natives";
 import * as piNatives from "@oh-my-pi/pi-natives";
+import type { TUI } from "@oh-my-pi/pi-tui";
+import { getThemeByName, setThemeInstance } from "@oh-my-pi/pi-tui/theme";
 import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
 
 // Matches the schema default for `tools.artifactHeadBytes` (20 KB) used by
@@ -83,6 +86,42 @@ async function expectMarkerNeverWritten(marker: string, release: string): Promis
 	await Bun.sleep(KILL_REACT_MS);
 	expect(fs.existsSync(marker)).toBe(false);
 }
+
+describe("runInteractiveBashPty", () => {
+	it("preserves PTY carriage returns and ANSI text for programmatic output", async () => {
+		const theme = await getThemeByName("dark");
+		if (!theme) throw new Error("Expected dark theme");
+		setThemeInstance(theme);
+		const chunks = ["\u001b[31m10%\r", "\n50%\r100%\u001b[0m\r\n"];
+		const settings = vi.spyOn(Settings, "init").mockResolvedValue(Settings.isolated());
+		const start = vi.spyOn(piNatives.PtySession.prototype, "start").mockImplementation(async (_options, onChunk) => {
+			for (const chunk of chunks) onChunk!(null, chunk);
+			return { exitCode: 0, cancelled: false, timedOut: false };
+		});
+		const terminalUi = {
+			requestRender: () => {},
+			requestComponentRender: () => {},
+			terminal: { rows: 24, columns: 80 },
+		} as unknown as TUI;
+		try {
+			const result = await runInteractiveBashPty(
+				{
+					custom: factory => {
+						const completion = Promise.withResolvers<Parameters<Parameters<typeof factory>[3]>[0]>();
+						void factory(terminalUi, theme, {} as never, completion.resolve);
+						return completion.promise;
+					},
+				},
+				{ command: "progress", cwd: process.cwd(), outputMode: "programmatic" },
+			);
+			expect(result.output).toBe(chunks.join(""));
+			expect(result.truncated).toBe(false);
+		} finally {
+			start.mockRestore();
+			settings.mockRestore();
+		}
+	});
+});
 
 describe("executeBash", () => {
 	let tempDir: string;
@@ -665,6 +704,22 @@ exit 64
 		const result = await executeBash("sleep 10", { cwd: tempDir, timeout: 50 });
 		expect(result.cancelled).toBe(true);
 		expect(result.output).toContain("timed out");
+	});
+
+	it("returns only producer text on programmatic timeout while preserving timeout status", async () => {
+		vi.spyOn(piNatives.Shell.prototype, "run").mockImplementation(async (_options, onChunk) => {
+			onChunk?.(null, "partial producer output\n");
+			return { exitCode: undefined, cancelled: false, timedOut: true };
+		});
+		const result = await executeBash("producer", {
+			cwd: tempDir,
+			timeout: 5000,
+			outputMode: "programmatic",
+			sessionKey: "programmatic-timeout-output",
+		});
+		expect(result.output).toBe("partial producer output\n");
+		expect(result.cancelled).toBe(true);
+		expect(result.timedOut).toBe(true);
 	});
 
 	it("times out before follow-up output", async () => {

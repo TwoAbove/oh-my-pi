@@ -1,0 +1,12 @@
+diff --git a/dist/defuddle.js b/dist/defuddle.js
+--- a/dist/defuddle.js
++++ b/dist/defuddle.js
+@@ -852,7 +852,7 @@
+             // These are extracted as frontmatter but also appear in the body when a
+             // wide container (e.g. <main>) is selected as the content element.
+             profileStep('removeMetadataBlock', () => {
+-                if (metadata.published || metadata.author) {
++                if (options.removeContentPatterns && (metadata.published || metadata.author)) {
+                     (0, metadata_block_1.removeMetadataBlock)(mainContent);
+                 }
+                 // Remove <wbr> elements — word break opportunity hints that carry no

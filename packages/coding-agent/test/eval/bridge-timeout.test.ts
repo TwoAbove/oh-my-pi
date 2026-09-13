@@ -13,13 +13,15 @@ import type { JsStatusEvent } from "../../src/eval/js/shared/types";
 import type { KernelDisplayOutput } from "../../src/eval/py/display";
 import * as pyToolBridge from "../../src/eval/py/tool-bridge";
 import type { ToolSession } from "../../src/tools";
+import { createTestToolContext } from "../helpers/tool-context";
 
 /** Minimal `ToolSession` exposing `tools` to the eval tool bridge. */
 function makeToolSession(...tools: AgentTool[]): ToolSession {
+	const context = createTestToolContext({ settings: Settings.isolated({ "async.enabled": false }) });
 	return {
 		cwd: process.cwd(),
 		hasUI: false,
-		settings: Settings.isolated({ "async.enabled": false }),
+		settings: context.settings,
 		taskDepth: 0,
 		enableLsp: false,
 		getSessionFile: () => null,
@@ -30,6 +32,7 @@ function makeToolSession(...tools: AgentTool[]): ToolSession {
 		getSessionId: () => "bridge-timeout-session",
 		getEvalSessionId: () => "bridge-timeout-eval-session",
 		getToolByName: name => tools.find(tool => tool.name === name),
+		getToolContext: () => context,
 	};
 }
 

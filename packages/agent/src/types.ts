@@ -622,6 +622,7 @@ export interface ToolSpeculationAssessmentContext {
 
 export interface ToolSpeculationExecutionContext extends ToolSpeculationAssessmentContext {
 	effect: ToolSpeculationEffect;
+	toolContext?: AgentToolContext;
 }
 
 export interface ToolSpeculationCommitContext extends ToolSpeculationExecutionContext {
@@ -703,6 +704,7 @@ export interface SpeculativeChildDefinition {
 	dependencies: readonly string[];
 	toolCall: AgentToolCall;
 	tool: AgentTool;
+	toolContext?: AgentToolContext;
 	source: "eval_shadow";
 	virtualDurationMs?: number;
 }
@@ -713,7 +715,10 @@ export interface SpeculativeChildHandle {
 	readonly fingerprint: string;
 	readonly effect: ToolSpeculationEffect;
 	readonly outcome: Promise<SpeculativePhysicalOutcome>;
-	commit(actualArgs: Readonly<Record<string, unknown>>): Promise<AgentToolResult<unknown> | undefined>;
+	commit(
+		tool: AgentTool,
+		actualArgs: Readonly<Record<string, unknown>>,
+	): Promise<AgentToolResult<unknown> | undefined>;
 	discard(reason: string): Promise<void>;
 }
 

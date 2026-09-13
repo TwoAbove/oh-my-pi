@@ -272,6 +272,7 @@ function buildResult(
 		mcpToolName,
 		isError: result.isError,
 		rawContent: result.content,
+		structuredContent: result.structuredContent,
 		mcpMeta: result._meta,
 		provider,
 		providerName,

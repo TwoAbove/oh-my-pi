@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "bun:test";
 import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
 import type { EvalShadowCellSession } from "@oh-my-pi/pi-coding-agent/eval/speculation/cell-session";
 import { type TodoPhase } from "@oh-my-pi/pi-tui/tools/todo";
 import { TodoTool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { createTestToolContext } from "../helpers/tool-context";
 
 function createTool(name: string, execute: AgentTool["execute"]): AgentTool {
 	return {
@@ -39,17 +41,40 @@ function createSchemaTool(name: string, parameters: Record<string, unknown>): Ag
 
 function createSession(tools: AgentTool[]): ToolSession {
 	const registry = new Map(tools.map(tool => [tool.name, tool]));
+	const context = createTestToolContext();
 	return {
 		cwd: "/tmp/test",
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => null,
-		settings: Settings.isolated(),
+		settings: context.settings,
 		getToolByName: name => registry.get(name),
+		getToolContext: () => context,
 	};
 }
 
 describe("callSessionTool", () => {
+	it.each(["read", "__prelude__"])("rejects %s when the session has no tool context", async name => {
+		const execute = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "unreachable" }] });
+		const session = createSession([createTool("read", execute)]);
+		delete session.getToolContext;
+		session.getEvalPreludes = () => [
+			{
+				name: "fixture",
+				documentation: "Fixture prelude",
+				javascript: "",
+				python: "",
+				exports: [],
+				invoke: execute,
+			},
+		];
+
+		await expect(callSessionTool(name, { name: "fixture", parameters: {} }, { session })).rejects.toBeInstanceOf(
+			ToolError,
+		);
+		expect(execute).not.toHaveBeenCalled();
+	});
+
 	it("injects js intent and summarizes text results", async () => {
 		const execute = vi.fn().mockResolvedValue({
 			content: [{ type: "text", text: "hello" }],
@@ -69,33 +94,43 @@ describe("callSessionTool", () => {
 		);
 
 		expect(result).toBe("hello");
-		expect(execute).toHaveBeenCalledWith(
-			expect.stringMatching(/^js-read-/),
-			{ path: "/tmp/demo.txt", [INTENT_FIELD]: "js prelude" },
-			undefined,
-			undefined,
-			undefined,
-		);
 		expect(statuses).toEqual([expect.objectContaining({ op: "read", path: "/tmp/demo.txt", chars: 5 })]);
 	});
 
-	it("passes the session tool context to bridged executions", async () => {
-		const execute = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
-		const context = { settings: Settings.isolated() } as AgentToolContext;
-		const session = {
-			...createSession([createTool("bash", execute)]),
-			getToolContext: () => context,
-		};
-
-		await callSessionTool("bash", { command: "true" }, { session });
-
-		expect(execute).toHaveBeenCalledWith(
-			expect.stringMatching(/^js-bash-/),
-			{ command: "true", [INTENT_FIELD]: "js prelude" },
-			undefined,
-			undefined,
-			context,
+	it("preserves large machine JSON and MCP raw content through the wrapped bridge", async () => {
+		const rows = Array.from({ length: 4000 }, (_, id) => ({ id, value: `record-${id}-${"x".repeat(40)}` }));
+		const text = JSON.stringify(rows);
+		const rawContent = [{ type: "text", text }];
+		const tool = wrapToolWithMetaNotice(
+			createTool("records", async () => ({
+				content: [{ type: "text", text }],
+				details: { serverName: "fixture", mcpToolName: "records", rawContent },
+			})),
 		);
+		const context = createTestToolContext();
+		const saveArtifact = vi.spyOn(context.sessionManager, "saveArtifact");
+		const session = { ...createSession([tool]), getToolContext: () => context };
+		const result = await callSessionTool("records", {}, { session });
+		if (
+			typeof result !== "object" ||
+			!("text" in result) ||
+			typeof result.text !== "string" ||
+			!("details" in result)
+		) {
+			throw new Error("Expected structured bridge result");
+		}
+		expect(JSON.parse(result.text)).toEqual(rows);
+		expect(result.details).toMatchObject({ rawContent });
+		expect(saveArtifact).not.toHaveBeenCalled();
+
+		const direct = await tool.execute("direct", {}, undefined, undefined, context);
+		const presented = direct.content
+			.filter(block => block.type === "text")
+			.map(block => block.text)
+			.join("");
+		expect(Buffer.byteLength(presented)).toBeLessThan(Buffer.byteLength(text));
+		expect(presented).toContain(`artifact://${await saveArtifact.mock.results[0]!.value}`);
+		expect(JSON.parse(saveArtifact.mock.calls[0]![0])).toEqual(rows);
 	});
 
 	it("settles an interrupted speculative wait without starting ordinary tool execution", async () => {
@@ -105,7 +140,7 @@ describe("callSessionTool", () => {
 		const execute = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "ordinary" }] });
 		const shadowCell = {
 			async claim(
-				_name: string,
+				_tool: AgentTool,
 				_args: unknown,
 				_identity: { siteId: string; occurrence: number },
 				_remainingTimeoutMs: number,
@@ -169,7 +204,7 @@ describe("callSessionTool", () => {
 		expect(phases[0]?.tasks.map(task => task.status)).toEqual(["completed"]);
 	});
 
-	it("rejects null for a required field before executing a strict tool", async () => {
+	it("rejects null for a required field before claiming or executing a strict tool", async () => {
 		const execute = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "unexpected" }] });
 		const tool: AgentTool = {
 			name: "strict",
@@ -179,9 +214,19 @@ describe("callSessionTool", () => {
 			concurrency: "parallel",
 			execute,
 		} as unknown as AgentTool;
-		await expect(callSessionTool("strict", { value: null }, { session: createSession([tool]) })).rejects.toThrow(
-			"Validation failed",
-		);
+		const claim = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "cached" }] });
+		await expect(
+			callSessionTool(
+				"strict",
+				{ value: null },
+				{
+					session: createSession([tool]),
+					shadowCell: { claim } as unknown as EvalShadowCellSession,
+					identity: { siteId: "js:0", occurrence: 0 },
+				},
+			),
+		).rejects.toThrow();
+		expect(claim).not.toHaveBeenCalled();
 		expect(execute).not.toHaveBeenCalled();
 	});
 

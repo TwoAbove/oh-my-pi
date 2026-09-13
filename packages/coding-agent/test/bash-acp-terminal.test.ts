@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { createTestToolContext } from "./helpers/tool-context";
 import * as os from "node:os";
 import type { ClientBridge, ClientBridgeTerminalHandle } from "@oh-my-pi/pi-coding-agent/session/client-bridge";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
@@ -61,6 +62,168 @@ afterEach(() => {
 });
 
 describe("BashTool ACP terminal routing", () => {
+	it("returns complete terminal output without presentation notices in programmatic mode", async () => {
+		const text = `start\n${"é".repeat(100_000)}\nEND_SENTINEL\n`;
+		const bridge: ClientBridge = {
+			capabilities: { terminal: true },
+			createTerminal: async options => ({
+				terminalId: "programmatic",
+				waitForExit: async () => ({ exitCode: 0, signal: null }),
+				currentOutput: async () => ({
+					output: options.outputByteLimit === undefined ? text : text.slice(0, options.outputByteLimit),
+					truncated: options.outputByteLimit !== undefined,
+				}),
+				kill: async () => {},
+				release: async () => {},
+			}),
+		};
+		const result = await new BashTool(makeSession(bridge)).execute(
+			"programmatic-terminal",
+			{ command: "echo hi" },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content).toEqual([{ type: "text", text }]);
+	});
+
+	it("preserves JSON stdout and failure metadata on a programmatic nonzero exit", async () => {
+		const text = '{"error":"bad"}';
+		const bridge: ClientBridge = {
+			capabilities: { terminal: true },
+			createTerminal: async () => ({
+				terminalId: "nonzero-json",
+				waitForExit: async () => ({ exitCode: 1, signal: null }),
+				currentOutput: async () => ({ output: text, truncated: false }),
+				kill: async () => {},
+				release: async () => {},
+			}),
+		};
+		const result = await new BashTool(makeSession(bridge)).execute(
+			"nonzero-json",
+			{ command: `printf '${text}'; exit 1` },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content).toEqual([{ type: "text", text }]);
+		expect(result.isError).toBe(true);
+		expect(result.details?.exitCode).toBe(1);
+	});
+
+	it("preserves JSON stdout and timeout metadata without a programmatic footer", async () => {
+		shortenAcpWaits();
+		const text = '{"phase":"waiting"}';
+		const bridge: ClientBridge = {
+			capabilities: { terminal: true },
+			createTerminal: async () => ({
+				terminalId: "timeout-json",
+				waitForExit: () => Promise.withResolvers<never>().promise,
+				currentOutput: async () => ({ output: text, truncated: false }),
+				kill: async () => {},
+				release: async () => {},
+			}),
+		};
+		const result = await new BashTool(makeSession(bridge)).execute(
+			"timeout-json",
+			{ command: "sleep 60", timeout: 1 },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content).toEqual([{ type: "text", text }]);
+		expect(result.isError).toBe(true);
+		expect(result.details?.timedOut).toBe(true);
+	});
+
+	it.each(["reject", "hang"] as const)(
+		"rejects unavailable final programmatic snapshots after exit: %s",
+		async failure => {
+			shortenAcpWaits();
+			let released = false;
+			const bridge: ClientBridge = {
+				capabilities: { terminal: true },
+				createTerminal: async () => ({
+					terminalId: "unavailable-output",
+					waitForExit: async () => ({ exitCode: 0, signal: null }),
+					currentOutput: () =>
+						failure === "reject"
+							? Promise.reject(new Error("client output unavailable"))
+							: Promise.withResolvers<never>().promise,
+					kill: async () => {},
+					release: async () => {
+						released = true;
+					},
+				}),
+			};
+			await expect(
+				new BashTool(makeSession(bridge)).execute(
+					"unavailable-output",
+					{ command: "echo complete" },
+					undefined,
+					undefined,
+					createTestToolContext({ outputMode: "programmatic" }),
+				),
+			).rejects.toThrow("complete producer data is unavailable");
+			expect(released).toBe(true);
+		},
+	);
+
+	it("rejects a stale polled prefix when the final programmatic timeout snapshot fails", async () => {
+		shortenAcpWaits();
+		let killed = false;
+		const bridge: ClientBridge = {
+			capabilities: { terminal: true },
+			createTerminal: async () => ({
+				terminalId: "stale-timeout-output",
+				waitForExit: () => Promise.withResolvers<never>().promise,
+				currentOutput: async () => {
+					if (killed) throw new Error("final output unavailable");
+					return { output: '{"incomplete":', truncated: false };
+				},
+				kill: async () => {
+					killed = true;
+				},
+				release: async () => {},
+			}),
+		};
+		await expect(
+			new BashTool(makeSession(bridge)).execute(
+				"stale-timeout-output",
+				{ command: "sleep 60", timeout: 1 },
+				undefined,
+				undefined,
+				createTestToolContext({ outputMode: "programmatic" }),
+			),
+		).rejects.toThrow("complete producer data is unavailable");
+		expect(killed).toBe(true);
+	});
+
+	it("rejects irrecoverably truncated terminal output in programmatic mode", async () => {
+		const handle: ClientBridgeTerminalHandle = {
+			terminalId: "truncated-programmatic",
+			waitForExit: async () => ({ exitCode: 0, signal: null }),
+			currentOutput: async () => ({ output: "partial", truncated: true }),
+			kill: async () => {},
+			release: async () => {},
+		};
+		const tool = new BashTool(
+			makeSession({
+				capabilities: { terminal: true },
+				createTerminal: async () => handle,
+			}),
+		);
+		await expect(
+			tool.execute(
+				"truncated-terminal",
+				{ command: "echo hi" },
+				undefined,
+				undefined,
+				createTestToolContext({ outputMode: "programmatic" }),
+			),
+		).rejects.toThrow("Client terminal truncated programmatic output");
+	});
+
 	it("emits a live terminal update but releases it before the completed result", async () => {
 		const stubText = "hello from terminal\n";
 

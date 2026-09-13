@@ -23,7 +23,7 @@ function shellQuote(value: string): string {
 	return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-async function runCell(code: string): Promise<RunnerFrame[]> {
+async function runCell(code: string, outputMode?: "model" | "programmatic"): Promise<RunnerFrame[]> {
 	const proc = Bun.spawn([pythonPath, "-u", runnerPath], {
 		cwd: repoRoot,
 		stdin: "pipe",
@@ -61,7 +61,7 @@ async function runCell(code: string): Promise<RunnerFrame[]> {
 	}
 
 	try {
-		proc.stdin.write(encoder.encode(`${JSON.stringify({ id: "r1", code })}\n`));
+		proc.stdin.write(encoder.encode(`${JSON.stringify({ id: "r1", code, outputMode })}\n`));
 		proc.stdin.flush();
 		while (true) {
 			const frame = await readFrame();
@@ -128,6 +128,26 @@ describe("Python runner shell output streaming", () => {
 		expect(stdout).toContain("[output truncated: shell helper exceeded");
 		expect(stdout).toContain("captured=3000 return=0");
 		expect(stdout).not.toContain("captured=3100");
+	});
+
+	it("preserves complete programmatic !cmd output and captured results beyond both caps", async () => {
+		const child = ["import sys", "sys.stdout.write(('x' * 400 + chr(10)) * 3100)", "sys.stdout.flush()"].join(";");
+		const frames = await runCell(
+			[
+				`result = !${pythonPath} -c ${shellQuote(child)}`,
+				"assert result == ['x' * 400] * 3100",
+				"assert result.returncode == 0",
+				"print('capture-complete')",
+			].join("\n"),
+			"programmatic",
+		);
+		const stdout = frames
+			.filter(frame => frame.type === "stdout")
+			.map(frame => frame.data)
+			.join("");
+
+		expect(stdout).toBe(`${`${"x".repeat(400)}\n`.repeat(3100)}capture-complete\n`);
+		expect(frames.find(frame => frame.type === "done")?.status).toBe("ok");
 	});
 
 	it("caps newline-free !cmd output by bytes with a truncation notice", async () => {

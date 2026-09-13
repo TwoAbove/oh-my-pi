@@ -163,6 +163,10 @@ def _make_browser():
         async def extract(self, *args, **kwargs):
             return await self._method("extract", args, kwargs)
 
+        async def view(self, *args, **kwargs):
+            """Return the last retained inspection without recapturing the page."""
+            return await self._method("view", args, kwargs)
+
         async def click(self, *args, **kwargs):
             return await self._method("click", args, kwargs)
 

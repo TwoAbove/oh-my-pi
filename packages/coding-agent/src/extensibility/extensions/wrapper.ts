@@ -11,6 +11,7 @@ import type {
 import type { ComputerSafetyCheck, ImageContent, Static, TextContent, TSchema } from "@oh-my-pi/pi-ai";
 import { sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
 import type { Theme } from "@oh-my-pi/pi-tui/theme";
+import { getMCPToolOriginKey } from "../../mcp";
 import {
 	denyError,
 	formatApprovalPrompt,
@@ -72,9 +73,9 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 		onUpdate?: AgentToolUpdateCallback<any>,
 		context?: AgentToolContext,
 	) {
-		// Bind the extension context to this tool's own name so `ctx.invokeTool` delegates to the
-		// native built-in of the same name (present only when this tool re-registers a built-in). The
-		// wrapper's own context, abort signal, and progress callback are inherited by the delegated
+		// Bind the extension context to this tool's name and MCP origin so `ctx.invokeTool`
+		// delegates to the matching native implementation. The wrapper's own context,
+		// abort signal, and progress callback are inherited by the delegated
 		// call, so a bare `ctx.invokeTool(params)` keeps the caller's `toolCall`/provider metadata
 		// (write/edit LSP batching, computer safety acknowledgement), stops when the outer call is
 		// aborted, and still streams native progress.
@@ -85,6 +86,8 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 			onUpdate,
 			this.runner.createContext(undefined, {
 				toolName: this.registeredTool.definition.name,
+				originKey: getMCPToolOriginKey(this.registeredTool.definition),
+				toolCallId,
 				context,
 				signal,
 				onUpdate,

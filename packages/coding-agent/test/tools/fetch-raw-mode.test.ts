@@ -1,9 +1,11 @@
+import { createTestToolContext } from "../helpers/tool-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { executeReadUrl, materializeReadUrlToFile } from "@oh-my-pi/pi-coding-agent/tools/fetch";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import * as scrapers from "@oh-my-pi/pi-coding-agent/web/scrapers/types";
 import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
@@ -143,6 +145,93 @@ describe("read URL with :raw selector (regression: JSON/feed parsers ignored raw
 		expect(text).toContain("raw line 3");
 		expect(text).toContain("raw line 5");
 		expect(text).not.toContain("raw line 15");
+	});
+
+	it("preserves a large raw body verbatim for programmatic consumers and searchable materialization", async () => {
+		const session = makeSession(testDir);
+		const body = ` \n\n\n${"long line ".repeat(60_000)}\nend\n `;
+		stubLoadPage(body, "text/plain");
+		const result = await executeReadUrl(session, { path: "https://example.com/large.txt", raw: true }, undefined, {
+			outputMode: "programmatic",
+		});
+		const text = result.content.find(c => c.type === "text")?.text ?? "";
+		expect(text.slice(text.indexOf("\n---\n\n") + 6)).toBe(body);
+		expect(result.details?.truncated).toBe(false);
+		const materialized = await materializeReadUrlToFile(session, {
+			path: "https://example.com/large.txt",
+			raw: true,
+		});
+		expect(await Bun.file(materialized.path).text()).toBe(body);
+	});
+
+	it("preserves an oversized explicitly selected URL line in programmatic reads", async () => {
+		const tool = new ReadTool(makeSession(testDir));
+		const selected = `selected-${"x".repeat(600_000)}-end`;
+		stubLoadPage(`before\n${selected}\nafter`, "text/plain");
+		const result = await tool.execute(
+			"range",
+			{ path: "https://example.com/large.txt:raw:8-8" },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content.find(c => c.type === "text")?.text).toBe(selected);
+	});
+	it("keeps the complete rendered URL body behind model presentation limits", async () => {
+		const session = makeSession(testDir);
+		const body = `${"rendered line\n".repeat(50_000)}last line`;
+		stubLoadPage(body, "text/plain");
+		const result = await executeReadUrl(session, { path: "https://example.com/large.txt" }, undefined, {
+			outputMode: "programmatic",
+		});
+		const text = result.content.find(c => c.type === "text")?.text ?? "";
+		expect(text.slice(text.indexOf("\n---\n\n") + 6)).toBe(body);
+	});
+
+	it("renders every feed entry without shortening entry descriptions", async () => {
+		const session = makeSession(testDir);
+		const description = `${"entry text ".repeat(100)}description end`;
+		const items = Array.from(
+			{ length: 12 },
+			(_, i) => `<item><title>Item ${i + 1}</title><description>${description}</description></item>`,
+		).join("");
+		stubLoadPage(`<rss><channel><title>All items</title>${items}</channel></rss>`, "application/rss+xml");
+		const result = await executeReadUrl(session, { path: "https://example.com/feed.xml" }, undefined, {
+			outputMode: "programmatic",
+		});
+		const text = result.content.find(c => c.type === "text")?.text ?? "";
+		expect(text).toContain("## Item 12");
+		expect(text.split(description)).toHaveLength(13);
+	});
+
+	it("rejects failed acquisitions before bare, selector, or searchable output can be published", async () => {
+		const session = makeSession(testDir);
+		const tool = new ReadTool(session);
+		vi.spyOn(scrapers, "loadPage").mockResolvedValue({
+			ok: false,
+			status: 502,
+			finalUrl: "https://example.com/redirected.txt",
+			contentType: "text/plain",
+			content: "",
+			error: "upstream connection interrupted",
+		});
+		for (const suffix of ["", ":raw:1-10", ":1-2,5-7", ":-3"]) {
+			await expect(tool.execute("failed", { path: `https://example.com/failed.txt${suffix}` })).rejects.toThrow(
+				/failed\.txt[\s\S]*redirected\.txt[\s\S]*HTTP 502[\s\S]*upstream connection interrupted/,
+			);
+		}
+		await expect(materializeReadUrlToFile(session, { path: "https://example.com/failed.txt" })).rejects.toThrow(
+			"upstream connection interrupted",
+		);
+		expect(fs.existsSync(session.getArtifactsDir!()!)).toBe(false);
+	});
+
+	it("does not classify an HTTP-200 challenge body as a failed acquisition", async () => {
+		const session = makeSession(testDir);
+		const body = "<html><body>Cloudflare challenge: verify you are human</body></html>";
+		stubLoadPage(body, "text/html");
+		const result = await executeReadUrl(session, { path: "https://example.com/challenge", raw: true });
+		expect(result.content.find(c => c.type === "text")?.text).toContain(body);
 	});
 });
 

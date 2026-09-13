@@ -12,7 +12,7 @@ import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+import { postProcessToolResult, wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import * as toolTimeouts from "@oh-my-pi/pi-coding-agent/tools/tool-timeouts";
 import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
@@ -1060,6 +1060,23 @@ describe("Coding Agent Tools", () => {
 					context,
 				);
 				expect(getTextOutput(artifactResult)).toContain(line);
+				expect(saveArtifact).not.toHaveBeenCalled();
+				const programmaticContext = { ...context, outputMode: "programmatic" as const };
+				const complete = fs.readFileSync(testFile, "utf8");
+				const programmaticResult = await spillReadTool.execute(
+					"programmatic-read",
+					{ path: `${testFile}:raw` },
+					undefined,
+					undefined,
+					programmaticContext,
+				);
+				expect(getTextOutput(programmaticResult)).toBe(complete);
+				const retainedResult = {
+					content: [{ type: "text" as const, text: complete }],
+					details: { meta: { limits: { resultLimit: { reached: 10, suggestion: 20 } } } },
+				};
+				const processed = await postProcessToolResult(retainedResult, "read", programmaticContext);
+				expect(processed).toEqual(retainedResult);
 				expect(saveArtifact).not.toHaveBeenCalled();
 			} finally {
 				await spillManager.close();

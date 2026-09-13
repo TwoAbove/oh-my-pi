@@ -23,6 +23,8 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { createTestToolContext } from "./helpers/tool-context";
+import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
 
 const temporaryDirectories: string[] = [];
 const pythonIt = process.env.PI_PYTHON_INTEGRATION === "1" ? it : it.skip;
@@ -65,105 +67,152 @@ function eraseToolSchema(tool: ReadTool): AgentTool {
 }
 
 describe("streamed eval speculation", () => {
-	it("claims a JavaScript read started before the outer eval call finishes streaming", async () => {
-		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-"));
-		temporaryDirectories.push(directory);
-		await fs.writeFile(path.join(directory, "note.txt"), "speculative content");
-		const settings = Settings.isolated({
-			"eval.autoBackground.enabled": false,
-			"images.autoResize": false,
-			"tools.speculativeExecution.enabled": true,
-		});
-		const session: ToolSession = {
-			cwd: directory,
-			hasUI: false,
-			getSessionFile: () => null,
-			getSessionSpawns: () => "*",
-			getEvalSessionId: () => "speculative-eval-test",
-			getToolForEvalBridge: name => (name === "read" ? eraseToolSchema(read) : undefined),
-			getEvalBridgeToolNames: () => ["read"],
-			settings,
-		};
-		const read = new ReadTool(session);
-		const evalTool = new EvalTool(session);
+	it.each(["unchanged", "replaced"] as const)(
+		"delivers the current JavaScript read after streamed admission: %s",
+		async mode => {
+			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-"));
+			temporaryDirectories.push(directory);
+			const longLine = "column-content-".repeat(1000);
+			const body = `${longLine}\n${"ordinary line\n".repeat(3000)}TAIL-SENTINEL`;
+			await fs.writeFile(path.join(directory, "note.txt"), body);
+			const settings = Settings.isolated({
+				"eval.autoBackground.enabled": false,
+				"images.autoResize": false,
+				"tools.speculativeExecution.enabled": true,
+			});
+			const toolContext = createTestToolContext({ settings });
+			const session: ToolSession = {
+				getToolContext: () => toolContext,
+				cwd: directory,
+				hasUI: false,
+				getSessionFile: () => null,
+				getSessionSpawns: () => "*",
+				getEvalSessionId: () => "speculative-eval-test",
+				getToolForEvalBridge: name => (name === "read" ? bridgeRead : undefined),
+				getEvalBridgeToolNames: () => ["read"],
+				settings,
+			};
+			const read = new ReadTool(session);
+			let bridgeRead = eraseToolSchema(read);
+			const ordinary = await callSessionTool("read", { path: "note.txt" }, { session });
+			if (typeof ordinary !== "object" || !("text" in ordinary) || typeof ordinary.text !== "string") {
+				throw new Error("Read must return structured text");
+			}
+			expect(ordinary.text).toContain(longLine);
+			expect(ordinary.text).toContain("TAIL-SENTINEL");
+			expect(await callSessionTool("read", { path: "note.txt" }, { session })).toMatchObject({
+				text: ordinary.text,
+			});
+			const replacement: AgentTool = {
+				name: "read",
+				label: "Replacement read",
+				description: "Current read implementation",
+				parameters: read.parameters,
+				execute: async () => ({ content: [{ type: "text", text: "replacement content" }] }),
+			};
+			const ordinaryExecute = vi.spyOn(read, "execute");
+			const evalTool = new EvalTool(session);
 
-		const warm = await evalTool.execute("warm", { language: "js", code: "globalThis.shadowWarm = true" });
-		expect(warm.isError).not.toBe(true);
+			const warm = await evalTool.execute("warm", { language: "js", code: "globalThis.shadowWarm = true" });
+			expect(warm.isError).not.toBe(true);
 
-		const finalized = read.speculation.finalized;
-		if (!finalized) throw new Error("read tool has no finalized speculation policy");
-		const executeRead = finalized.execute;
-		const started = Promise.withResolvers<void>();
-		let executions = 0;
-		let providerDone = false;
-		let startedBeforeProviderDone = false;
-		finalized.execute = async (context, signal) => {
-			executions += 1;
-			startedBeforeProviderDone = !providerDone;
-			started.resolve();
-			return await executeRead(context, signal);
-		};
+			const finalized = read.speculation.finalized;
+			if (!finalized) throw new Error("read tool has no finalized speculation policy");
+			const executeRead = finalized.execute;
+			const started = Promise.withResolvers<void>();
+			let executions = 0;
+			let providerDone = false;
+			let startedBeforeProviderDone = false;
+			finalized.execute = async (context, signal) => {
+				executions += 1;
+				startedBeforeProviderDone = !providerDone;
+				started.resolve();
+				return await executeRead(context, signal);
+			};
 
-		const host = new CodingAgentSpeculativeExecutionHost(settings, session, { hasHandlers: () => false });
-		const mock = createMockModel({ responses: [] });
-		const args = {
-			language: "js",
-			code: 'await tool.read({ path: "note.txt" })',
-		};
-		let turn = 0;
-		const streamFn = (_model: unknown, _context: Context) => {
-			const response = new AssistantMessageEventStream();
-			void (async () => {
-				if (turn++ === 0) {
-					const streamingCall = { type: "toolCall" as const, id: "eval-1", name: "eval", arguments: {} };
-					setStreamingPartialJson(streamingCall, JSON.stringify(args));
-					const streamingPartial = assistant([streamingCall], "toolUse");
-					const toolCall = { ...streamingCall, arguments: args };
-					const finalPartial = assistant([toolCall], "toolUse");
-					response.push({ type: "start", partial: streamingPartial });
-					response.push({ type: "toolcall_start", contentIndex: 0, partial: streamingPartial });
-					response.push({
-						type: "toolcall_delta",
-						contentIndex: 0,
-						delta: JSON.stringify(args),
-						partial: streamingPartial,
-					});
-					await started.promise;
-					response.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: finalPartial });
-					providerDone = true;
-					response.push({ type: "done", reason: "toolUse", message: finalPartial });
-					return;
-				}
-				const partial = assistant([{ type: "text", text: "done" }], "stop");
-				response.push({ type: "start", partial });
-				response.push({ type: "done", reason: "stop", message: partial });
-			})();
-			return response;
-		};
+			const host = new CodingAgentSpeculativeExecutionHost(settings, session, { hasHandlers: () => false });
+			const mock = createMockModel({ responses: [] });
+			const args = {
+				language: "js",
+				code: 'var streamedRead = await tool.read({ path: "note.txt" });',
+			};
+			let turn = 0;
+			const streamFn = (_model: unknown, _context: Context) => {
+				const response = new AssistantMessageEventStream();
+				void (async () => {
+					if (turn++ === 0) {
+						const streamingCall = { type: "toolCall" as const, id: "eval-1", name: "eval", arguments: {} };
+						setStreamingPartialJson(streamingCall, JSON.stringify(args));
+						const streamingPartial = assistant([streamingCall], "toolUse");
+						const toolCall = { ...streamingCall, arguments: args };
+						const finalPartial = assistant([toolCall], "toolUse");
+						response.push({ type: "start", partial: streamingPartial });
+						response.push({ type: "toolcall_start", contentIndex: 0, partial: streamingPartial });
+						response.push({
+							type: "toolcall_delta",
+							contentIndex: 0,
+							delta: JSON.stringify(args),
+							partial: streamingPartial,
+						});
+						await started.promise;
+						if (mode === "replaced") bridgeRead = replacement;
+						response.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: finalPartial });
+						providerDone = true;
+						response.push({ type: "done", reason: "toolUse", message: finalPartial });
+						return;
+					}
+					const partial = assistant([{ type: "text", text: "done" }], "stop");
+					response.push({ type: "start", partial });
+					response.push({ type: "done", reason: "stop", message: partial });
+				})();
+				return response;
+			};
 
-		const messages = await agentLoop(
-			[{ role: "user", content: "Read the note", timestamp: Date.now() }],
-			{ systemPrompt: [""], messages: [], tools: [evalTool] },
-			{
-				model: mock.model,
-				convertToLlm: identityConverter,
-				speculativeToolExecution: { enabled: true, host },
-			},
-			undefined,
-			streamFn,
-		).result();
+			const messages = await agentLoop(
+				[{ role: "user", content: "Read the note", timestamp: Date.now() }],
+				{ systemPrompt: [""], messages: [], tools: [evalTool] },
+				{
+					model: mock.model,
+					convertToLlm: identityConverter,
+					speculativeToolExecution: { enabled: true, host },
+				},
+				undefined,
+				streamFn,
+			).result();
 
-		expect(startedBeforeProviderDone).toBe(true);
-		expect(executions).toBe(1);
-		expect(messages.filter(message => message.role === "toolResult")).toHaveLength(1);
-	});
+			expect(startedBeforeProviderDone).toBe(true);
+			expect(executions).toBe(1);
+			expect(messages.filter(message => message.role === "toolResult")).toHaveLength(1);
+			expect(ordinaryExecute).not.toHaveBeenCalled();
+			const expected = mode === "replaced" ? "replacement content" : ordinary.text;
+			const streamedText = mode === "replaced" ? "streamedRead" : "streamedRead.text";
+			const repeatedText =
+				mode === "replaced"
+					? 'await tool.read({ path: "note.txt" })'
+					: '(await tool.read({ path: "note.txt" })).text';
+			const verified = await evalTool.execute("verify-read", {
+				language: "js",
+				code: [
+					`if (${streamedText} !== ${JSON.stringify(expected)}) throw new Error("streamed read differs");`,
+					`if ((${repeatedText}) !== ${streamedText}) throw new Error("repeat read differs");`,
+					'display("read-parity-ok");',
+				].join("\n"),
+			});
+			expect(verified.isError).not.toBe(true);
+			expect(verified.content).toContainEqual(
+				expect.objectContaining({ type: "text", text: expect.stringContaining("read-parity-ok") }),
+			);
+		},
+	);
 
 	it("does not admit calls from unresolved control-flow branches", async () => {
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-control-"));
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -214,7 +263,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -268,7 +319,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -316,7 +369,9 @@ describe("streamed eval speculation", () => {
 		await fs.writeFile(path.join(directory, "a.txt"), "stale content");
 		await fs.writeFile(path.join(directory, "b.txt"), "fresh content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -371,7 +426,9 @@ describe("streamed eval speculation", () => {
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-committed-"));
 		temporaryDirectories.push(directory);
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -424,7 +481,7 @@ describe("streamed eval speculation", () => {
 		// Claiming the parent commits (transforming) its result; the dependent is
 		// admitted afterwards, against the committed value.
 		const claimed = await shadow.claim(
-			"read",
+			eraseToolSchema(read),
 			{ path: "a.txt" },
 			{ siteId: "js:16", occurrence: 0 },
 			Number.MAX_SAFE_INTEGER,
@@ -439,7 +496,9 @@ describe("streamed eval speculation", () => {
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-appended-"));
 		temporaryDirectories.push(directory);
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -484,7 +543,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -534,7 +595,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -567,7 +630,12 @@ describe("streamed eval speculation", () => {
 		await shadow.finalize({ args });
 
 		await expect(
-			shadow.claim("read", { path: "note.txt" }, { siteId: "js:0", occurrence: 0 }, Number.MAX_SAFE_INTEGER),
+			shadow.claim(
+				eraseToolSchema(read),
+				{ path: "note.txt" },
+				{ siteId: "js:0", occurrence: 0 },
+				Number.MAX_SAFE_INTEGER,
+			),
 		).resolves.toBeUndefined();
 		await shadow.discard("test complete");
 	});
@@ -577,7 +645,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -643,7 +713,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -718,12 +790,14 @@ describe("streamed eval speculation", () => {
 			plannedCodes.push(options.code);
 			return plannedCodes.length === 1 ? firstPlan.promise : Promise.resolve(null);
 		});
+		const toolContext = createTestToolContext();
 		const session = {
+			getToolContext: () => toolContext,
 			cwd: process.cwd(),
 			hasUI: false,
 			getSessionFile: () => null,
 			getSessionSpawns: () => "*",
-			settings: Settings.isolated({}),
+			settings: toolContext.settings,
 		} satisfies ToolSession;
 		const shadow = new EvalShadowCellSession({
 			coordinator: {
@@ -756,7 +830,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -837,7 +913,9 @@ describe("streamed eval speculation", () => {
 		temporaryDirectories.push(directory);
 		await fs.writeFile(path.join(directory, "note.txt"), "content");
 		const settings = Settings.isolated({ "eval.autoBackground.enabled": false, "images.autoResize": false });
+		const toolContext = createTestToolContext({ settings });
 		const session: ToolSession = {
+			getToolContext: () => toolContext,
 			cwd: directory,
 			hasUI: false,
 			getSessionFile: () => null,
@@ -902,7 +980,12 @@ describe("streamed eval speculation", () => {
 			await shadow.finalize({ args });
 
 			await expect(
-				shadow.claim("read", { path: "note.txt" }, { siteId: "js:0", occurrence: 0 }, Number.MAX_SAFE_INTEGER),
+				shadow.claim(
+					eraseToolSchema(read),
+					{ path: "note.txt" },
+					{ siteId: "js:0", occurrence: 0 },
+					Number.MAX_SAFE_INTEGER,
+				),
 			).resolves.toBeUndefined();
 			expect(discardReasons).toEqual([
 				failure === "error-result" ? "speculative child returned an error" : "speculative child execution failed",
@@ -912,16 +995,20 @@ describe("streamed eval speculation", () => {
 	});
 });
 
-pythonIt("claims a Python read started before the outer eval call finishes streaming", async () => {
+pythonIt("preserves complete programmatic Python reads when claiming streamed work and reading again", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "speculative-eval-python-"));
 	temporaryDirectories.push(directory);
-	await Bun.write(path.join(directory, "note.txt"), "before");
+	const longLine = "column-content-".repeat(1000);
+	const body = `${longLine}\n${"ordinary line\n".repeat(3000)}TAIL-SENTINEL`;
+	await Bun.write(path.join(directory, "note.txt"), body);
 	const settings = Settings.isolated({
 		"eval.autoBackground.enabled": false,
 		"images.autoResize": false,
 		"tools.speculativeExecution.enabled": true,
 	});
+	const toolContext = createTestToolContext({ settings });
 	const session: ToolSession = {
+		getToolContext: () => toolContext,
 		cwd: directory,
 		hasUI: false,
 		getSessionFile: () => null,
@@ -932,6 +1019,14 @@ pythonIt("claims a Python read started before the outer eval call finishes strea
 		settings,
 	};
 	const read = new ReadTool(session);
+	const ordinary = await callSessionTool("read", { path: "note.txt" }, { session });
+	if (typeof ordinary !== "object" || !("text" in ordinary) || typeof ordinary.text !== "string") {
+		throw new Error("Read must return structured text");
+	}
+	expect(ordinary.text).toContain(longLine);
+	expect(ordinary.text).toContain("TAIL-SENTINEL");
+	expect(await callSessionTool("read", { path: "note.txt" }, { session })).toMatchObject({ text: ordinary.text });
+	const ordinaryExecute = vi.spyOn(read, "execute");
 	const evalTool = new EvalTool(session);
 	const warm = await evalTool.execute("warm-python", { language: "py", code: "shadow_warm = True" });
 	expect(warm.isError).not.toBe(true);
@@ -952,7 +1047,7 @@ pythonIt("claims a Python read started before the outer eval call finishes strea
 
 	const host = new CodingAgentSpeculativeExecutionHost(settings, session, { hasHandlers: () => false });
 	const mock = createMockModel({ responses: [] });
-	const args = { language: "py", code: 'tool.read({"path": "note.txt"})' };
+	const args = { language: "py", code: 'streamed_read = await tool.read({"path": "note.txt"})' };
 	let turn = 0;
 	const streamFn = (_model: unknown, _context: Context) => {
 		const response = new AssistantMessageEventStream();
@@ -998,4 +1093,18 @@ pythonIt("claims a Python read started before the outer eval call finishes strea
 
 	expect(startedBeforeProviderDone).toBe(true);
 	expect(executions).toBe(1);
+	expect(ordinaryExecute).not.toHaveBeenCalled();
+	const verified = await evalTool.execute("verify-python-read", {
+		language: "py",
+		code: [
+			`assert streamed_read["text"] == ${JSON.stringify(ordinary.text)}, "streamed read differs"`,
+			'assert (await tool.read({"path": "note.txt"}))["text"] == streamed_read["text"], "repeat read differs"',
+			'assert (await tool.read({"path": "note.txt"}))["text"] == streamed_read["text"], "second repeat read differs"',
+			'print("read-parity-ok")',
+		].join("\n"),
+	});
+	expect(verified.content).toContainEqual(
+		expect.objectContaining({ type: "text", text: expect.stringContaining("read-parity-ok") }),
+	);
+	expect(verified.isError).not.toBe(true);
 });

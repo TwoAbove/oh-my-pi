@@ -1,12 +1,14 @@
 /**
  * Shared types and utilities for web-fetch handlers
  */
+import { randomUUID } from "node:crypto";
+import { open, rename, unlink } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import { ptree } from "@oh-my-pi/pi-utils";
 import type TurndownService from "@oh-my-pi/pi-utils/turndown";
 
 import type { AgentStorage } from "../../session/agent-storage";
-import { ToolAbortError } from "../../tools/tool-errors";
+import { ToolAbortError, throwIfAborted } from "../../tools/tool-errors";
 
 export { formatNumber } from "@oh-my-pi/pi-utils";
 
@@ -28,7 +30,6 @@ export type SpecialHandler = (
 	storage?: AgentStorage | null,
 ) => Promise<RenderResult | null>;
 
-export const MAX_OUTPUT_CHARS = 500_000;
 export const MAX_BYTES = 50 * 1024 * 1024;
 
 const USER_AGENTS = [
@@ -53,14 +54,13 @@ function isBotBlocked(status: number, content: string): boolean {
 }
 
 /**
- * Truncate and cleanup output
+ * Clean rendered output; presentation limits belong at the tool boundary.
  */
 export function finalizeOutput(content: string): { content: string; truncated: boolean } {
 	const cleaned = content.replace(/\n{3,}/g, "\n\n").trim();
-	const truncated = cleaned.length > MAX_OUTPUT_CHARS;
 	return {
-		content: cleaned.slice(0, MAX_OUTPUT_CHARS),
-		truncated,
+		content: cleaned,
+		truncated: false,
 	};
 }
 
@@ -85,9 +85,9 @@ export interface LoadPageResult {
 	finalUrl: string;
 	ok: boolean;
 	status?: number;
-	/** True when the body was cut mid-stream at maxBytes. */
+	/** True when acquisition exceeded maxBytes; ok is false and content is empty. */
 	truncated?: boolean;
-	/** Last transport-level error message when ok is false. */
+	/** Acquisition failure cause when ok is false. */
 	error?: string;
 	/** True when the body read was skipped via skipBodyForContentType. */
 	bodySkipped?: boolean;
@@ -132,112 +132,294 @@ function decodeBody(bytes: Buffer, contentTypeHeader: string): string {
 	return bytes.toString("utf-8");
 }
 
-/**
- * Fetch a page with timeout and size limit
- */
-export async function loadPage(url: string, options: LoadPageOptions = {}): Promise<LoadPageResult> {
-	const { timeout = 20, headers = {}, maxBytes = MAX_BYTES, signal, method = "GET", body } = options;
+export interface DownloadPageOptions {
+	timeout?: number;
+	signal?: AbortSignal;
+	headers?: Record<string, string>;
+	validateUrl?: (url: string) => Promise<void>;
+	maxRedirects?: number;
+}
 
-	let lastError: string | undefined;
-	let retried429 = false;
-	for (let attempt = 0; attempt < USER_AGENTS.length; attempt++) {
-		if (signal?.aborted) {
-			throw new ToolAbortError();
+export interface HttpAttempt {
+	url: string;
+	finalUrl?: string;
+	userAgent: string;
+	status?: number;
+	statusText?: string;
+	headers?: Record<string, string>;
+	/** Complete response error body, encoded without charset loss. */
+	body?: { encoding: "base64"; data: string };
+	error?: string;
+}
+
+export interface DownloadedPage {
+	requestUrl: string;
+	finalUrl: string;
+	contentType: string;
+	rawContentType: string;
+	acquiredAt: string;
+	status: number;
+	headers: Record<string, string>;
+	attempts: HttpAttempt[];
+}
+
+export class PageDownloadError extends Error {
+	constructor(
+		message: string,
+		public readonly attempts: HttpAttempt[],
+	) {
+		super(message);
+		this.name = "PageDownloadError";
+	}
+}
+
+class TransportFailure extends Error {}
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function safeHeaders(headers: Headers): Record<string, string> {
+	return Object.fromEntries(
+		[...headers].filter(([name]) => !/authorization|cookie|token|secret|api[-_]?key|credential/i.test(name)),
+	);
+}
+
+/** Read errors are transport failures; consumers' decode/storage/policy errors are not. */
+async function consumeBody(
+	response: Response,
+	signal: AbortSignal,
+	consume: (chunk: Uint8Array) => Promise<boolean>,
+): Promise<void> {
+	const reader = response.body?.getReader();
+	if (!reader) return;
+	const cancel = () => {
+		void reader.cancel(signal.reason).catch(() => {});
+	};
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		while (true) {
+			if (signal.aborted) throw new TransportFailure(errorMessage(signal.reason));
+			const chunk = await reader.read().catch(error => {
+				throw new TransportFailure(errorMessage(error));
+			});
+			if (signal.aborted) throw new TransportFailure(errorMessage(signal.reason));
+			if (chunk.done) break;
+			if (!(await consume(chunk.value))) break;
 		}
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		void reader.cancel().catch(() => {});
+		reader.releaseLock();
+	}
+}
 
-		const userAgent = USER_AGENTS[attempt];
-		const requestSignal = ptree.combineSignals(signal, timeout * 1000);
+async function readBody(response: Response, signal: AbortSignal, maxBytes = Infinity) {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let truncated = false;
+	await consumeBody(response, signal, async chunk => {
+		chunks.push(chunk);
+		size += chunk.length;
+		truncated = size > maxBytes;
+		return !truncated;
+	});
+	return { bytes: Buffer.concat(chunks, size), truncated };
+}
 
+interface Acquired<T> {
+	response: Response;
+	finalUrl: string;
+	value: T;
+}
+
+/**
+ * The native request policy. Capture supplies a streaming sink; read supplies
+ * its charset-decoding consumer with an explicit hard acquisition limit.
+ */
+async function acquirePage<T>(
+	url: string,
+	options: LoadPageOptions & DownloadPageOptions,
+	attempts: HttpAttempt[] | undefined,
+	consume: (response: Response, signal: AbortSignal) => Promise<{ value: T; blocked: boolean }>,
+): Promise<Acquired<T>> {
+	const { timeout = 20, headers = {}, signal, method = "GET", body } = options;
+	const manual = options.validateUrl !== undefined || options.maxRedirects !== undefined;
+	const maxRedirects = options.maxRedirects ?? 5;
+	if (!Number.isInteger(maxRedirects) || maxRedirects < 0)
+		throw new Error("maxRedirects must be a nonnegative integer");
+	let retried429 = false;
+	for (let ua = 0; ua < USER_AGENTS.length; ua++) {
+		throwIfAborted(signal);
+		const requestSignal = ptree.combineSignals(signal, timeout * 1000) ?? new AbortController().signal;
+		const requestHeaders = new Headers({
+			"User-Agent": USER_AGENTS[ua],
+			Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+			"Accept-Language": "en-US,en;q=0.5",
+			"Accept-Encoding": "identity",
+			...headers,
+		});
+		let target = url;
+		let record: HttpAttempt | undefined;
 		try {
-			const requestInit: RequestInit = {
-				signal: requestSignal,
-				method,
-				headers: {
-					"User-Agent": userAgent,
-					Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-					"Accept-Language": "en-US,en;q=0.5",
-					"Accept-Encoding": "identity", // Cloudflare Markdown-for-Agents returns corrupted bytes when compression is negotiated
-					...headers,
-				},
-				redirect: "follow",
-			};
-
-			if (body !== undefined) {
-				requestInit.body = body;
-			}
-
-			const response = await fetch(url, requestInit);
-
-			const rawContentType = response.headers.get("content-type") ?? "";
-			const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
-			const finalUrl = response.url;
-
-			if (response.status === 429 && !retried429) {
-				// Rate limited: retry once, honoring a bounded Retry-After. The
-				// wait observes the caller's signal so an Esc during the backoff
-				// does not stall for up to the full delay.
-				retried429 = true;
-				const delayMs = parseRetryAfterMs(response.headers.get("retry-after"));
-				void response.body?.cancel().catch(() => {});
+			for (let redirects = 0; ; redirects++) {
+				record = { url: target, userAgent: requestHeaders.get("user-agent") ?? "" };
+				attempts?.push(record);
+				// Policy rejection deliberately remains outside transport classification.
+				await options.validateUrl?.(target);
+				throwIfAborted(signal);
+				let response: Response;
 				try {
-					await scheduler.wait(delayMs, { signal });
-				} catch {
-					throw new ToolAbortError();
+					response = await fetch(target, {
+						signal: requestSignal,
+						method,
+						body,
+						headers: requestHeaders,
+						redirect: manual ? "manual" : "follow",
+					});
+				} catch (error) {
+					throw new TransportFailure(errorMessage(error));
 				}
-				attempt--; // Reuse the same user agent for the retry.
-				continue;
-			}
-
-			if (response.ok && options.skipBodyForContentType?.(contentType)) {
-				void response.body?.cancel().catch(() => {});
-				return { content: "", contentType, finalUrl, ok: true, status: response.status, bodySkipped: true };
-			}
-
-			const reader = response.body?.getReader();
-			if (!reader) {
-				return { content: "", contentType, finalUrl, ok: false, status: response.status };
-			}
-
-			const chunks: Uint8Array[] = [];
-			let totalSize = 0;
-			let truncated = false;
-
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-
-				chunks.push(value);
-				totalSize += value.length;
-
-				if (totalSize > maxBytes) {
-					truncated = true;
-					void reader.cancel().catch(() => {});
+				const finalUrl = response.url || target;
+				Object.assign(record, {
+					finalUrl,
+					status: response.status,
+					statusText: response.statusText,
+					headers: safeHeaders(response.headers),
+				});
+				let errorBytes: Buffer | undefined;
+				if (attempts && !response.ok) {
+					errorBytes = (await readBody(response, requestSignal)).bytes;
+					record.body = { encoding: "base64", data: errorBytes.toString("base64") };
+				}
+				if (manual && [301, 302, 303, 307, 308].includes(response.status) && response.headers.has("location")) {
+					void response.body?.cancel().catch(() => {});
+					if (redirects >= maxRedirects) throw new Error(`Redirect limit exceeded (${maxRedirects})`);
+					const next = new URL(response.headers.get("location")!, target).href;
+					if (new URL(next).origin !== new URL(target).origin) {
+						// Headers iteration is live; snapshot before deleting adjacent credential fields.
+						const headerNames = [...requestHeaders.keys()];
+						for (const name of headerNames) {
+							if (/authorization|cookie|token|secret|api[-_]?key|credential/i.test(name))
+								requestHeaders.delete(name);
+						}
+					}
+					target = next;
+					continue;
+				}
+				if (response.status === 429 && !retried429) {
+					retried429 = true;
+					void response.body?.cancel().catch(() => {});
+					try {
+						await scheduler.wait(parseRetryAfterMs(response.headers.get("retry-after")), { signal });
+					} catch {
+						throw new ToolAbortError();
+					}
+					ua--;
 					break;
 				}
+				if (errorBytes) {
+					if (
+						isBotBlocked(response.status, decodeBody(errorBytes, response.headers.get("content-type") ?? "")) &&
+						ua < USER_AGENTS.length - 1
+					)
+						break;
+					throw new Error(`HTTP ${response.status} ${response.statusText}`);
+				}
+				const consumed = await consume(response, requestSignal);
+				throwIfAborted(signal);
+				if (consumed.blocked && ua < USER_AGENTS.length - 1) break;
+				return { response, finalUrl, value: consumed.value };
 			}
-
-			const content = decodeBody(Buffer.concat(chunks), rawContentType);
-			if (isBotBlocked(response.status, content) && attempt < USER_AGENTS.length - 1) {
-				continue;
-			}
-
-			if (!response.ok) {
-				return { content, contentType, finalUrl, ok: false, status: response.status, truncated };
-			}
-
-			return { content, contentType, finalUrl, ok: true, status: response.status, truncated };
 		} catch (error) {
-			if (signal?.aborted) {
-				throw new ToolAbortError();
-			}
-			lastError = error instanceof Error ? error.message : String(error);
-			if (attempt === USER_AGENTS.length - 1) {
-				return { content: "", contentType: "", finalUrl: url, ok: false, error: lastError };
-			}
+			if (record) record.error = errorMessage(error);
+			throwIfAborted(signal);
+			if (!(error instanceof TransportFailure) || ua === USER_AGENTS.length - 1) throw error;
 		}
 	}
+	throw new Error("HTTP acquisition exhausted");
+}
 
-	return { content: "", contentType: "", finalUrl: url, ok: false, error: lastError };
+/** Fetch a page with the native text-render size limit and charset policy. */
+export async function loadPage(url: string, options: LoadPageOptions = {}): Promise<LoadPageResult> {
+	try {
+		const result = await acquirePage<LoadPageResult>(url, options, undefined, async (response, signal) => {
+			const rawContentType = response.headers.get("content-type") ?? "";
+			const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
+			const base = { contentType, finalUrl: response.url, status: response.status };
+			if (response.ok && options.skipBodyForContentType?.(contentType)) {
+				void response.body?.cancel().catch(() => {});
+				return { value: { ...base, content: "", ok: true, bodySkipped: true }, blocked: false };
+			}
+			if (!response.body) return { value: { ...base, content: "", ok: false }, blocked: false };
+			const { bytes, truncated } = await readBody(response, signal, options.maxBytes ?? MAX_BYTES);
+			if (truncated) {
+				return {
+					value: {
+						...base,
+						content: "",
+						ok: false,
+						truncated: true,
+						error: `Response body exceeded the acquisition limit (${options.maxBytes ?? MAX_BYTES} bytes); no partial content returned`,
+					},
+					blocked: false,
+				};
+			}
+			const content = decodeBody(bytes, rawContentType);
+			return {
+				value: { ...base, content, ok: response.ok, truncated },
+				blocked: isBotBlocked(response.status, content),
+			};
+		});
+		return result.value;
+	} catch (error) {
+		throwIfAborted(options.signal);
+		return { content: "", contentType: "", finalUrl: url, ok: false, error: errorMessage(error) };
+	}
+}
+
+/** Persist complete fetch response bytes, never decoded or capped for rendering. */
+export async function downloadPage(
+	url: string,
+	destination: string,
+	options: DownloadPageOptions = {},
+): Promise<DownloadedPage> {
+	const attempts: HttpAttempt[] = [];
+	const temporary = `${destination}.${randomUUID()}.partial`;
+	try {
+		const result = await acquirePage(url, options, attempts, async (response, signal) => {
+			const file = await open(temporary, "w", 0o600);
+			try {
+				await consumeBody(response, signal, async chunk => {
+					await file.writeFile(chunk);
+					return true;
+				});
+				if (signal.aborted) throw new TransportFailure(errorMessage(signal.reason));
+			} finally {
+				await file.close();
+			}
+			return { value: undefined, blocked: false };
+		});
+		throwIfAborted(options.signal);
+		await rename(temporary, destination);
+		const rawContentType = result.response.headers.get("content-type") ?? "";
+		return {
+			requestUrl: url,
+			finalUrl: result.finalUrl,
+			contentType: rawContentType.split(";")[0]?.trim().toLowerCase() ?? "",
+			rawContentType,
+			acquiredAt: new Date().toISOString(),
+			status: result.response.status,
+			headers: safeHeaders(result.response.headers),
+			attempts,
+		};
+	} catch (error) {
+		throw new PageDownloadError(errorMessage(error), attempts);
+	} finally {
+		await unlink(temporary).catch(error => {
+			if (error.code !== "ENOENT") throw new PageDownloadError(errorMessage(error), attempts);
+		});
+	}
 }
 
 /** Module-level Turndown instance — built lazily on first use. */

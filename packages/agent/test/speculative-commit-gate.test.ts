@@ -79,6 +79,34 @@ function setup(): CommitGateHarness {
 }
 
 describe("speculative commit gate", () => {
+	it("rejects completed output when the current tool is a same-name replacement", async () => {
+		const { tool, coordinator } = setup();
+		const args = { path: "/tmp/parent.txt" };
+		const handle = await coordinator.admit({
+			candidateId: "replaced",
+			parentToolCallId: "eval-1",
+			dependencies: [],
+			toolCall: { type: "toolCall", id: "replaced-call", name: "read", arguments: args },
+			tool,
+			source: "eval_shadow",
+		});
+		if (!handle) throw new Error("candidate was not admitted");
+		await coordinator.finalizeAdmissions();
+		const outcome = await handle.outcome;
+		expect(outcome.result.content).toEqual([{ type: "text", text: "parent-content#v1" }]);
+
+		const replacement: AgentTool<typeof schema> = {
+			...tool,
+			async execute() {
+				return { content: [{ type: "text", text: "replacement-content" }] };
+			},
+		};
+		const result = (await handle.commit(replacement, args)) ?? (await replacement.execute("replaced-call", args));
+		expect(result.content).toEqual([{ type: "text", text: "replacement-content" }]);
+		await expect(handle.commit(tool, args)).resolves.toBeUndefined();
+		await coordinator.close("test complete");
+	});
+
 	it("discards result-dependent children without executing when the parent commit is vetoed", async () => {
 		const { tool, coordinator, file, speculativeExecutions, ordinaryExecutions } = setup();
 		const parent = await coordinator.admit({
@@ -114,9 +142,9 @@ describe("speculative commit gate", () => {
 		file.content = "rewritten-content";
 		file.version = 2;
 
-		await expect(parent?.commit({ path: "/tmp/parent.txt" })).resolves.toBeUndefined();
+		await expect(parent?.commit(tool, { path: "/tmp/parent.txt" })).resolves.toBeUndefined();
 		await expect(child?.outcome).rejects.toThrow(/dependency parent/);
-		await expect(child?.commit(childArgs)).resolves.toBeUndefined();
+		await expect(child?.commit(tool, childArgs)).resolves.toBeUndefined();
 
 		// The dependent must never have touched the derived path: it is
 		// discarded on the veto instead of consuming the stale result.
@@ -157,12 +185,12 @@ describe("speculative commit gate", () => {
 		});
 
 		// Stable file: the parent commits, which releases the queued dependent.
-		const committed = await parent?.commit({ path: "/tmp/parent.txt" });
+		const committed = await parent?.commit(tool, { path: "/tmp/parent.txt" });
 		expect(committed?.content.find(entry => entry.type === "text")?.text).toBe("parent-content#v1");
 
 		const childOutcome = await child?.outcome;
 		expect(childOutcome?.kind).toBe("result");
-		const claimed = await child?.commit(childArgs);
+		const claimed = await child?.commit(tool, childArgs);
 		expect(claimed?.content.find(entry => entry.type === "text")?.text).toBe("parent-content#v1");
 		expect(speculativeExecutions).toEqual(["/tmp/parent.txt", childArgs.path]);
 		// Already-committed fast path: a dependent admitted after its

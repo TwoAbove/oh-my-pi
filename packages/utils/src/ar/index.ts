@@ -7,6 +7,7 @@ export * from "./bytes";
 export * from "./entries";
 export * from "./error";
 export * from "./limits";
+export * from "./mhtml";
 export * from "./open";
 export * from "./paths";
 export * from "./reader";

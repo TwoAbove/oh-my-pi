@@ -186,6 +186,7 @@ export class PythonKernel extends BaseKernel<PythonKernelExecuteOptions> {
 				JSON.stringify({
 					id: msgId,
 					code,
+					outputMode: opts?.outputMode,
 					cwd: opts?.cwd,
 					env: opts?.env,
 					silent: opts?.silent ?? false,

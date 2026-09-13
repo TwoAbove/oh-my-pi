@@ -182,6 +182,7 @@ describe("collab host registry lifecycle (#6099)", () => {
 				streamFn: createMockModel({ responses: [{ content: ["Must not run"] }] }).stream,
 			});
 			const session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: manager,
 				settings: Settings.isolated({ "compaction.enabled": false }),

@@ -1,4 +1,4 @@
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { toolWireSchema, validateToolArguments } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
@@ -32,6 +32,8 @@ export type { JsStatusEvent } from "./shared/types";
 export interface ToolBridgeOptions {
 	session: ToolSession;
 	signal?: AbortSignal;
+	/** Cancellation while adopting a speculative result; never forwarded to the tool. */
+	claimSignal?: AbortSignal;
 	emitStatus?: (event: JsStatusEvent) => void;
 	defaultIntent?: string;
 	identity?: RuntimeCallIdentity;
@@ -199,6 +201,12 @@ function waitForSpeculativeClaim<T>(claim: Promise<T>, signal?: AbortSignal): Pr
 	return promise;
 }
 
+function programmaticToolContext(session: ToolSession): AgentToolContext {
+	const context = session.getToolContext?.();
+	if (!context) throw new ToolError("Programmatic tool execution requires a session tool context.");
+	return { ...context, outputMode: "programmatic" };
+}
+
 export async function callSessionTool(name: string, args: unknown, options: ToolBridgeOptions): Promise<ToolValue> {
 	if (name === "__prelude__") {
 		const request = parsePreludeRequest(args);
@@ -213,7 +221,7 @@ export async function callSessionTool(name: string, args: unknown, options: Tool
 					session: options.session,
 					toolCallId,
 					signal: options.signal,
-					context: options.session.getToolContext?.(),
+					context: programmaticToolContext(options.session),
 				}),
 			);
 			return bridgeValueFromToolResult(
@@ -302,11 +310,12 @@ export async function callSessionTool(name: string, args: unknown, options: Tool
 	);
 	const shadowCell = options.shadowCell ?? getActiveEvalShadowCell();
 	if (shadowCell && options.identity) {
+		const claimSignal = options.claimSignal ?? options.signal;
 		const claimed = await waitForSpeculativeClaim(
-			shadowCell.claim(name, normalizedArgs, options.identity, Number.MAX_SAFE_INTEGER, options.signal),
-			options.signal,
+			shadowCell.claim(tool, normalizedArgs, options.identity, Number.MAX_SAFE_INTEGER, claimSignal),
+			claimSignal,
 		);
-		options.signal?.throwIfAborted();
+		claimSignal?.throwIfAborted();
 		if (claimed) return bridgeValueFromToolResult(name, normalizedArgs, claimed, options.emitStatus);
 	}
 	try {
@@ -315,7 +324,7 @@ export async function callSessionTool(name: string, args: unknown, options: Tool
 			normalizedArgs,
 			options.signal,
 			undefined,
-			options.session.getToolContext?.(),
+			programmaticToolContext(options.session),
 		);
 		if (name === "todo") {
 			// A bridged call emits no `todo` toolResult entry, the only thing branch

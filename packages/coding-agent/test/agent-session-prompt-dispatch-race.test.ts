@@ -156,7 +156,10 @@ describe("AgentSession concurrent prompt dispatch", () => {
 			runtime,
 			"cancel-tree",
 		);
-		createSession(manager, new ExtensionRunner([extension], runtime, manager.getCwd(), manager, modelRegistry));
+		createSession(
+			manager,
+			new ExtensionRunner([extension], runtime, manager.getCwd(), manager, modelRegistry, "main"),
+		);
 		const reached = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const getApiKey = modelRegistry.getApiKey.bind(modelRegistry);

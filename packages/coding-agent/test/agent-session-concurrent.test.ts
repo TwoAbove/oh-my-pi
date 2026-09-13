@@ -1576,7 +1576,15 @@ describe("AgentSession TTSR resume gate", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, ttsrManager, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			ttsrManager,
+			extensionRunner,
+		});
 
 		const triggered: string[] = [];
 		let turnStarts = 0;
@@ -1678,7 +1686,15 @@ describe("AgentSession TTSR resume gate", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, ttsrManager, extensionRunner });
+		session = new AgentSession({
+			agentKind: "main",
+			agent,
+			sessionManager,
+			settings,
+			modelRegistry,
+			ttsrManager,
+			extensionRunner,
+		});
 
 		const triggered: string[] = [];
 		session.subscribe(event => {

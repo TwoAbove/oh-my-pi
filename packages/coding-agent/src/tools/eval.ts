@@ -98,8 +98,8 @@ const evalCellCommonFields = {
 
 /**
  * Per-call input: a single cell. State persists within a language across
- * separate eval calls and across tool calls, so each call is one logical step
- * and later calls reuse what earlier ones defined. This static schema carries
+ * calls in the same session, not across Task children. Each call is one logical
+ * step and later calls reuse earlier definitions. This static schema carries
  * the full language union for typing; {@link buildEvalSchema} narrows the wire
  * copy per session so disabled backends are never advertised to the model.
  */
@@ -154,7 +154,11 @@ interface FormattedDisplayJson {
  * so nothing to bloat); otherwise `details` keeps a bounded metadata object and
  * the caller mirrors the full value to the session output artifact.
  */
-function formatDisplayJson(value: unknown, canSpill: boolean): FormattedDisplayJson {
+function formatDisplayJson(
+	value: unknown,
+	canSpill: boolean,
+	outputMode?: AgentToolContext["outputMode"],
+): FormattedDisplayJson {
 	let fullText: string;
 	try {
 		fullText = JSON.stringify(value, null, 2) ?? String(value);
@@ -162,7 +166,7 @@ function formatDisplayJson(value: unknown, canSpill: boolean): FormattedDisplayJ
 		fullText = String(value);
 	}
 	const totalBytes = Buffer.byteLength(fullText, "utf-8");
-	if (totalBytes <= MAX_DISPLAY_TEXT_BYTES) {
+	if (outputMode === "programmatic" || totalBytes <= MAX_DISPLAY_TEXT_BYTES) {
 		return { fullText, previewText: fullText, detailsValue: value, spillFullValue: false };
 	}
 
@@ -527,6 +531,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 					signal: runSignal,
 					sessionAbortController,
 					emitUpdate,
+					outputMode: ctx?.outputMode,
 				}),
 			);
 			return session.trackEvalExecution?.(execution, sessionAbortController) ?? execution;
@@ -696,6 +701,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 		signal: AbortSignal | undefined;
 		sessionAbortController: AbortController;
 		emitUpdate?: (text: string, details: EvalToolDetails) => void;
+		outputMode?: AgentToolContext["outputMode"];
 	}): Promise<AgentToolResult<EvalToolDetails | undefined>> {
 		const { session, cells, languages, notice, excludeWebP, signal, sessionAbortController, emitUpdate } = options;
 		let outputSink: OutputSink | undefined;
@@ -793,6 +799,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			outputSink = new OutputSink({
 				artifactPath,
 				artifactId,
+				outputMode: options.outputMode,
 				headBytes: resolveOutputSinkHeadBytes(session.settings),
 				maxColumns: resolveOutputMaxColumns(session.settings),
 				onChunk: chunk => {
@@ -849,6 +856,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 						kernelOwnerId,
 						signal: combinedSignal,
 						session,
+						outputMode: options.outputMode,
 						idleTimeoutMs,
 						reset: cell.reset,
 						onChunk: chunk => {
@@ -885,7 +893,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				let cellHasMarkdown = false;
 				for (const output of result.displayOutputs) {
 					if (output.type === "json") {
-						const formatted = formatDisplayJson(output.data, artifactPath !== undefined);
+						const formatted = formatDisplayJson(output.data, artifactPath !== undefined, options.outputMode);
 						const label = `display[${cellDisplayTexts.length + 1}]:\n`;
 						jsonOutputs.push(formatted.detailsValue);
 						cellDisplayTexts.push(`${label}${formatted.previewText}`);
@@ -934,7 +942,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 					}
 				}
 
-				const stdoutTrimmed = result.output.trim();
+				const stdoutTrimmed = options.outputMode === "programmatic" ? result.output : result.output.trim();
 				const imageText = cellImageNotes.join("\n");
 				const displayText = cellDisplayTexts.join("\n\n");
 				const visibleDisplayText =
@@ -1014,10 +1022,12 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			const combinedOutput = cellOutputs.join("\n\n");
 			const hasImages = images.length > 0;
 			const outputText =
-				combinedOutput ||
-				(hasImages
-					? `(displayed ${images.length} image${images.length === 1 ? "" : "s"}; no text output)`
-					: "(no output)");
+				options.outputMode === "programmatic"
+					? combinedOutput
+					: combinedOutput ||
+						(hasImages
+							? `(displayed ${images.length} image${images.length === 1 ? "" : "s"}; no text output)`
+							: "(no output)");
 			const summaryForMeta = await summarizeFinal(combinedOutput, finalizeOutput);
 			commitDisplaySpills(summaryForMeta);
 

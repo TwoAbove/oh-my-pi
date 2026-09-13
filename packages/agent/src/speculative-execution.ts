@@ -5,6 +5,7 @@ import type {
 	AgentLoopConfig,
 	AgentTool,
 	AgentToolCall,
+	AgentToolContext,
 	AgentToolResult,
 	SpeculativeAuthorization,
 	SpeculativeChildDefinition,
@@ -41,6 +42,7 @@ type SpeculativeToolCandidate = {
 	dependents: Set<string>;
 	toolCall: AgentToolCall;
 	tool: AgentTool;
+	toolContext?: AgentToolContext;
 	policy: FinalizedPolicy;
 	executionArgs: Record<string, unknown>;
 	// Immutable snapshot of the raw admitted arguments. `toolCall` aliases the
@@ -324,6 +326,7 @@ export class SpeculativeOperationCoordinator {
 			dependencies: candidate.dependencies,
 			tool: candidate.tool,
 			toolCall: candidate.toolCall,
+			toolContext: candidate.toolContext,
 			args: candidate.executionArgs,
 			effect: candidate.effect,
 		};
@@ -660,8 +663,8 @@ export class SpeculativeOperationCoordinator {
 				fingerprint: candidate.fingerprint,
 				effect: candidate.effect,
 				outcome: candidate.outcome,
-				commit: async actualArgs =>
-					(await this.#commitCandidate(candidate, candidate.tool, candidate.toolCall, actualArgs))?.result,
+				commit: async (tool, actualArgs) =>
+					(await this.#commitCandidate(candidate, tool, candidate.toolCall, actualArgs))?.result,
 				discard: reason => this.#discardCandidate(candidate, "discarded", reason),
 			};
 		});
@@ -770,6 +773,7 @@ export class SpeculativeOperationCoordinator {
 			dependents: new Set(),
 			toolCall,
 			tool,
+			toolContext: definition.toolContext,
 			policy,
 			executionArgs,
 			admittedArgumentsJson,
@@ -895,6 +899,7 @@ export class SpeculativeOperationCoordinator {
 			: candidate.controller.signal;
 		const executionContext: ToolSpeculationExecutionContext = {
 			toolCall: candidate.toolCall,
+			toolContext: candidate.toolContext,
 			args: candidate.executionArgs,
 			effect: candidate.effect,
 		};

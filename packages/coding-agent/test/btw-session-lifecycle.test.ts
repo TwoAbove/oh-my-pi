@@ -71,8 +71,9 @@ describe("BTW session boundaries", () => {
 		manager = SessionManager.create(directory.path(), directory.path());
 		manager.appendMessage({ role: "user", content: "Source session", timestamp: Date.now() });
 		await manager.ensureOnDisk();
-		extensionRunner = new ExtensionRunner([], new ExtensionRuntime(), directory.path(), manager, registry);
+		extensionRunner = new ExtensionRunner([], new ExtensionRuntime(), directory.path(), manager, registry, "main");
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } }),
 			sessionManager: manager,
 			settings: Settings.isolated(),

@@ -10,7 +10,7 @@
 import { logger, postmortem } from "@oh-my-pi/pi-utils";
 import type { ToolSession } from "../../tools";
 import type { RuntimeCallIdentity } from "../js/shared/runtime";
-import { bridgeValueFromToolResult, callSessionTool, type JsStatusEvent } from "../js/tool-bridge";
+import { callSessionTool, type JsStatusEvent } from "../js/tool-bridge";
 import type { EvalShadowCellSession } from "../speculation/cell-session";
 
 export interface PyToolBridgeEntry {
@@ -56,30 +56,6 @@ function markExpectedBridgeShutdownError(error: unknown): error is Error {
 	return expected;
 }
 
-async function waitForSpeculativeClaim<T>(claim: Promise<T>, name: string, signal?: AbortSignal): Promise<T> {
-	if (!signal) return await claim;
-	if (signal.aborted) {
-		throw new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`);
-	}
-	const { promise, resolve, reject } = Promise.withResolvers<T>();
-	let settled = false;
-	let onAbort: () => void = () => {};
-	const finish = (settle: () => void): void => {
-		if (settled) return;
-		settled = true;
-		signal.removeEventListener("abort", onAbort);
-		settle();
-	};
-	onAbort = (): void =>
-		finish(() => reject(new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`)));
-	signal.addEventListener("abort", onAbort, { once: true });
-	void claim.then(
-		value => finish(() => resolve(value)),
-		error => finish(() => reject(error)),
-	);
-	return await promise;
-}
-
 /**
  * Forward a bridge call to {@link callSessionTool}, failing fast once the cell
  * has been interrupted.
@@ -110,42 +86,39 @@ async function callSessionToolPromptOnAbort(
 	if (entry.abortRequested?.()) {
 		throw new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`);
 	}
-	const claimSignal = entry.signal ?? entry.shieldedSignal;
-	if (entry.shadowCell && identity && name === "read") {
-		const claimed = await waitForSpeculativeClaim(
-			entry.shadowCell.claim(name, args, identity, Number.MAX_SAFE_INTEGER, claimSignal),
-			name,
-			claimSignal,
-		);
-		if (claimSignal?.aborted || entry.abortRequested?.()) {
-			throw new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`);
-		}
-		if (claimed) return bridgeValueFromToolResult(name, args, claimed, entry.emitStatus);
-	}
 	const call = callSessionTool(name, args, {
 		session: entry.toolSession,
 		signal: entry.signal,
+		claimSignal: entry.signal ?? entry.shieldedSignal,
+		shadowCell: entry.shadowCell,
 		emitStatus: entry.emitStatus,
 		defaultIntent: "py prelude",
 		identity,
 	});
 	const signal = entry.shieldedSignal ?? entry.signal;
-	if (!signal) return await call;
-	if (signal.aborted) {
-		void call.catch(() => {});
+	let result: unknown;
+	if (!signal) {
+		result = await call;
+	} else {
+		if (signal.aborted) {
+			void call.catch(() => {});
+			throw new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`);
+		}
+		const { promise: aborted, reject } = Promise.withResolvers<never>();
+		const onAbort = () => reject(new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`));
+		signal.addEventListener("abort", onAbort, { once: true });
+		try {
+			result = await Promise.race([call, aborted]);
+		} finally {
+			signal.removeEventListener("abort", onAbort);
+			// A delegated call may still be settling after an abort-won race.
+			void call.catch(() => {});
+		}
+	}
+	if (entry.abortRequested?.()) {
 		throw new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`);
 	}
-	const { promise: aborted, reject } = Promise.withResolvers<never>();
-	const onAbort = () => reject(new Error(`bridge call ${JSON.stringify(name)} aborted: eval cell was interrupted`));
-	signal.addEventListener("abort", onAbort, { once: true });
-	try {
-		return await Promise.race([call, aborted]);
-	} finally {
-		signal.removeEventListener("abort", onAbort);
-		// `call` may still be settling (subagent teardown after its own abort);
-		// swallow its outcome so an abort-won race can't surface as unhandled.
-		void call.catch(() => {});
-	}
+	return result;
 }
 
 async function startServer(): Promise<BridgeServer> {

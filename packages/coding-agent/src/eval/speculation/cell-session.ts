@@ -1,4 +1,5 @@
 import type {
+	AgentTool,
 	AgentToolCall,
 	AgentToolResult,
 	SpeculativeChildHandle,
@@ -204,6 +205,7 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 			if (token.language === "js") {
 				const snapshot = await snapshotVmContext({
 					sessionKey: namespaceJavaScriptSessionId(this.#options.sessionId),
+					ownerId: this.#options.kernelOwnerId,
 					cwd: this.#options.cwd,
 					sessionId: namespaceJavaScriptSessionId(this.#options.sessionId),
 				});
@@ -245,12 +247,13 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 	}
 
 	async claim(
-		name: string,
+		tool: AgentTool,
 		args: unknown,
 		identity: RuntimeCallIdentity,
 		remainingTimeoutMs: number,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<unknown> | undefined> {
+		const name = tool.name;
 		const normalized = asArgs(args);
 		if (!normalized || signal?.aborted) return undefined;
 		const outcome = await this.#claims.claimRuntimeAsync(
@@ -264,7 +267,7 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 			signal,
 		);
 		if (!outcome || signal?.aborted) return undefined;
-		const committed = await outcome.value.handle.commit(outcome.value.args);
+		const committed = await outcome.value.handle.commit(tool, outcome.value.args);
 		if (committed) this.#noteCommittedResult(outcome.value.operationId, outcome.value.name, normalized, committed);
 		return committed;
 	}
@@ -309,14 +312,14 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 	}
 
 	async claimValue(
-		name: string,
+		tool: AgentTool,
 		args: unknown,
 		identity: RuntimeCallIdentity,
 		remainingTimeoutMs: number,
 	): Promise<unknown | undefined> {
-		const result = await this.claim(name, args, identity, remainingTimeoutMs);
+		const result = await this.claim(tool, args, identity, remainingTimeoutMs);
 		if (!result) return undefined;
-		return bridgeValueFromToolResult(name, args, result, this.#options.emitStatus);
+		return bridgeValueFromToolResult(tool.name, args, result, this.#options.emitStatus);
 	}
 
 	async #project(code: string, language: string): Promise<ShadowPlan | null> {
@@ -324,6 +327,7 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 		if (language === "js") {
 			const projected = await shadowPlanIfPresent({
 				sessionKey: namespaceJavaScriptSessionId(this.#options.sessionId),
+				ownerId: this.#options.kernelOwnerId,
 				cwd: this.#options.cwd,
 				sessionId: namespaceJavaScriptSessionId(this.#options.sessionId),
 				code,
@@ -426,6 +430,8 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 			if (!executionArgs) return;
 			const tool = this.#options.session.getToolForEvalBridge?.("read");
 			if (!tool) return;
+			const toolContext = this.#options.session.getToolContext?.();
+			if (!toolContext) return;
 			await previousOccurrenceAssignment;
 			const runtimeOccurrenceKey = `${operation.call.siteId}\0${operation.call.name}`;
 			const runtimeOccurrence = this.#runtimeOccurrences.get(runtimeOccurrenceKey) ?? 0;
@@ -446,6 +452,7 @@ export class EvalShadowCellSession implements ToolSpeculationStreamSession {
 				toolCall: { type: "toolCall", id: candidateId, name: operation.call.name, arguments: executionArgs },
 				tool,
 				source: "eval_shadow",
+				toolContext: { ...toolContext, outputMode: "programmatic" },
 			});
 			if (!handle) return;
 			this.#admissionExecuted.add(operation.call.id);

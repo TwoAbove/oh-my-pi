@@ -14,6 +14,7 @@ import { readDeb, sniffDeb } from "./deb";
 import { readIso, sniffIso } from "./iso";
 import { assertInMemorySize } from "./limits";
 import { readLzh, sniffLzh } from "./lzh";
+import { readMhtml } from "./mhtml";
 import { readRar, sniffRar } from "./rar";
 import { readRpm, sniffRpm } from "./rpm";
 import { readSevenZip, sniffSevenZip } from "./sevenzip";
@@ -47,6 +48,7 @@ const FORMAT_EXTENSIONS: Record<ArchiveFormat, readonly string[]> = {
 	deb: ["deb"],
 	lzh: ["lzh", "lha"],
 	arj: ["arj"],
+	mhtml: ["mhtml", "mht"],
 	gz: ["gz"],
 	bz2: ["bz2"],
 	xz: ["xz"],
@@ -143,6 +145,7 @@ const READERS: Record<ArchiveFormat, FormatReader> = {
 	deb: readDeb,
 	lzh: readLzh,
 	arj: readArj,
+	mhtml: readMhtml,
 	gz: compressedReader(gzipDecompress),
 	bz2: compressedReader(bzip2Decompress),
 	xz: compressedReader(xzDecompress),

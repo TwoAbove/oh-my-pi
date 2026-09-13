@@ -8,6 +8,8 @@ declare module "@oh-my-pi/pi-agent-core" {
 		hasUI?: boolean;
 		toolNames?: string[];
 		toolCall?: ToolCallContext;
+		/** Programmatic consumers receive producer data without model presentation clipping or notices. */
+		outputMode?: "model" | "programmatic";
 		/** Set after the write tool's outer gate approves an `xd://` device call
 		 *  at the mounted tool's tier. The inner wrapper skips its tier-only
 		 *  prompt, while explicit policies and overrides still apply. */

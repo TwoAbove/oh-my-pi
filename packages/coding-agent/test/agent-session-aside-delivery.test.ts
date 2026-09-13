@@ -919,7 +919,14 @@ describe("AgentSession aside delivery", () => {
 			runtime,
 			"held-new-session-hook",
 		);
-		const extensionRunner = new ExtensionRunner([extension], runtime, tempDir.path(), sessionManager, modelRegistry);
+		const extensionRunner = new ExtensionRunner(
+			[extension],
+			runtime,
+			tempDir.path(),
+			sessionManager,
+			modelRegistry,
+			"main",
+		);
 		const mock = createMockModel({
 			provider: "openai",
 			id: "gpt-test",

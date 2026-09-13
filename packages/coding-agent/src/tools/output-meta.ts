@@ -660,6 +660,7 @@ export async function postProcessToolResult(
 	toolName: string,
 	context?: AgentToolContext,
 ): Promise<AgentToolResult> {
+	if (context?.outputMode === "programmatic") return result;
 	const processed = await spillLargeResultToArtifact(result, toolName, context);
 	const meta: OutputMeta | undefined = processed.details?.meta;
 	return meta ? { ...processed, content: appendOutputNotice(processed.content, meta) } : processed;
@@ -676,20 +677,8 @@ async function wrappedExecute(
 	const originalExecute = this[kUnwrappedExecute];
 
 	try {
-		let result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, context);
-
-		// Spill large results to artifact, truncate to tail
-		result = await spillLargeResultToArtifact(result, this.name, context);
-
-		// Append notices from meta
-		const meta: OutputMeta | undefined = result.details?.meta;
-		if (meta) {
-			return {
-				...result,
-				content: appendOutputNotice(result.content, meta),
-			};
-		}
-		return result;
+		const result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, context);
+		return await postProcessToolResult(result, this.name, context);
 	} catch (e) {
 		// Re-throw with formatted message so agent-loop sets isError flag
 		throw new Error(renderError(e));

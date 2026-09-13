@@ -34,6 +34,7 @@ export type KernelEnvPatch = Record<string, string | null | undefined>;
  * interfaces structurally extend this; the base executor only reads these.
  */
 export interface KernelExecutorBaseOptions {
+	outputMode?: "model" | "programmatic";
 	cwd?: string;
 	timeoutMs?: number;
 	deadlineMs?: number;
@@ -69,6 +70,7 @@ export interface GenericKernel<TEnv> {
 	execute(
 		code: string,
 		options: {
+			outputMode?: "model" | "programmatic";
 			cwd?: string;
 			env?: TEnv;
 			id: string;
@@ -444,6 +446,7 @@ export async function executeWithKernelBase<
 
 	const settings = await Settings.init();
 	const sink = new OutputSink({
+		outputMode: options?.outputMode,
 		onChunk: options?.onChunk,
 		artifactPath: options?.artifactPath,
 		artifactId: options?.artifactId,
@@ -513,6 +516,7 @@ export async function executeWithKernelBase<
 		}
 
 		const result = await kernel.execute(code, {
+			outputMode: options?.outputMode,
 			cwd: options?.cwd,
 			env: buildKernelEnvPatch(options ?? ({} as TOptions)),
 			id: runId,

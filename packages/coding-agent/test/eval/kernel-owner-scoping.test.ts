@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { Settings } from "../../src/config/settings";
 import { resolveOwnerScopedSessionKey, type SessionOwners } from "../../src/eval/executor-base";
-import { disposeAllVmContexts, disposeVmContextsByOwner } from "../../src/eval/js/context-manager";
+import {
+	disposeAllVmContexts,
+	disposeVmContextsByOwner,
+	runIfSnapshotMatches,
+	shadowPlanIfPresent,
+	snapshotVmContext,
+} from "../../src/eval/js/context-manager";
 import { executeJs } from "../../src/eval/js/executor";
 import { disposeAllKernelSessions, executePython } from "../../src/eval/py/executor";
 import { PythonKernel } from "../../src/eval/py/kernel";
@@ -119,6 +125,45 @@ describe("JS eval owner-scoped reset forking", () => {
 		// the context rather than needlessly forking another worker.
 		const reset = await run("return typeof shared;", "agent-a", true);
 		expect(reset.output.trim()).toBe("undefined");
+	});
+
+	it("snapshots, plans, and atomically executes against the owner's retained fork", async () => {
+		using tempDir = TempDir.createSync("@omp-js-owner-snapshot-");
+		const session = makeSession(tempDir.path());
+		const sessionId = `js-owner-snapshot:${crypto.randomUUID()}`;
+		const common = { cwd: tempDir.path(), sessionId, sessionKey: sessionId };
+		const run = (code: string, kernelOwnerId: string, reset?: boolean) =>
+			executeJs(code, { ...common, session, kernelOwnerId, reset });
+
+		await run('globalThis.ownerState = "base";', "agent-a");
+		expect((await run("return ownerState;", "agent-b")).output.trim()).toBe("base");
+		await run('globalThis.ownerState = "fork";', "agent-b", true);
+
+		const forkSnapshot = await snapshotVmContext({ ...common, ownerId: "agent-b" });
+		expect(forkSnapshot?.values.ownerState).toBe("fork");
+		const planned = await shadowPlanIfPresent({
+			...common,
+			ownerId: "agent-b",
+			code: 'tool.read({ path: "src/a.ts" });',
+		});
+		if (!planned) throw new Error("expected retained owner fork");
+		expect(planned.snapshot.values.ownerState).toBe("fork");
+		expect(planned.plan.operations[0]?.call.name).toBe("read");
+		expect((await snapshotVmContext({ ...common, ownerId: "agent-a" }))?.values.ownerState).toBe("base");
+		expect((await snapshotVmContext(common))?.values.ownerState).toBe("base");
+
+		await runIfSnapshotMatches({
+			...common,
+			ownerId: "agent-b",
+			session,
+			code: 'globalThis.ownerState = "fork-updated";',
+			filename: "owner-snapshot.ts",
+			runState: {},
+			expectedRevision: planned.snapshot.revision,
+			expectedDigest: planned.digest,
+		});
+		expect((await run("return ownerState;", "agent-b")).output.trim()).toBe("fork-updated");
+		expect((await run("return ownerState;", "agent-a")).output.trim()).toBe("base");
 	});
 });
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
+import { createTestToolContext } from "../helpers/tool-context";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import * as evalIndex from "@oh-my-pi/pi-coding-agent/eval";
@@ -255,5 +256,24 @@ describe("EvalTool display() text surfacing", () => {
 		expect(await Bun.file(artifactPath).exists()).toBe(false);
 		expect(result.details?.jsonOutputs?.[0]).toEqual({ payload: huge });
 		expect(result.details?.meta?.truncation?.artifactId).toBeUndefined();
+	});
+
+	it("preserves oversized display values and stdout whitespace for programmatic callers", async () => {
+		const payload = { payload: "é".repeat(20000) };
+		const stdout = "  producer output\n\n";
+		vi.spyOn(evalIndex.jsBackend, "execute").mockResolvedValue(
+			baseResult({ output: stdout, displayOutputs: [{ type: "json", data: payload }] }) as never,
+		);
+		const result = await new EvalTool(makeSession()).execute(
+			"programmatic-display",
+			{ language: "js", code: "display(payload)" },
+			undefined,
+			undefined,
+			createTestToolContext({ outputMode: "programmatic" }),
+		);
+		expect(result.content).toEqual([
+			{ type: "text", text: `${stdout}\n\ndisplay[1]:\n${JSON.stringify(payload, null, 2)}` },
+		]);
+		expect(result.details?.jsonOutputs).toEqual([payload]);
 	});
 });

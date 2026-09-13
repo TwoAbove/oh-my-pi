@@ -51,10 +51,12 @@
 		"fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
 	},
 	"dependencies": {
-		"@oh-my-pi/pi-natives": "catalog:"
+		"@oh-my-pi/pi-natives": "catalog:",
+		"html-encoding-sniffer": "catalog:"
 	},
 	"devDependencies": {
-		"@types/bun": "catalog:"
+		"@types/bun": "catalog:",
+		"@types/html-encoding-sniffer": "catalog:"
 	},
 	"engines": {
 		"bun": ">=1.3.14"

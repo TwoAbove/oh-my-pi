@@ -20,6 +20,7 @@ async function raceControlTimeout<T>(promise: Promise<T>, timeoutMs: number, rea
 export type KernelRuntimeEnv = Record<string, string | null>;
 
 export interface KernelExecuteOptions {
+	outputMode?: "model" | "programmatic";
 	id?: string;
 	/** Runtime working directory applied immediately before this request executes. */
 	cwd?: string;
