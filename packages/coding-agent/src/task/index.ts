@@ -1481,6 +1481,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			const execution = await runStructuredSubagent({
 				session: this.session,
 				invocationKind: "task",
+				shareEvalSession: false,
 				assignment,
 				context,
 				agent: params.agent,
