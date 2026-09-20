@@ -48,6 +48,7 @@ describe("RegisteredTool sourceInfo (upstream pi compat)", () => {
 			"/project",
 			{ getCwd: () => "/project" } as never,
 			{} as never,
+			"main",
 		);
 
 		// Mirrors pi-fabric's interceptor: reads sourceInfo.path off each entry.

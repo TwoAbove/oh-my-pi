@@ -5,7 +5,8 @@ import { type } from "@oh-my-pi/omptype";
 import { resolveArtifactFile } from "../../internal-urls/artifact-protocol";
 import { parseInternalUrl } from "../../internal-urls/parse";
 import type { ToolSession } from "../../sdk";
-import { ToolError, throwIfAborted } from "../tool-errors";
+import { ToolError } from "@oh-my-pi/pi-tui/tools/tool-errors";
+import { throwIfAborted } from "../tool-errors";
 import type { BrowserViewManifest, ResolvedBrowserView } from "./view-types";
 
 const fileSchema = type({

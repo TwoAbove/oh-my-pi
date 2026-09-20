@@ -57,6 +57,7 @@ describe("InteractiveMode shutdown when the session write conflicts (#12238)", (
 		// the real storage backend's rewrite path.
 		sessionManager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), "sessions"));
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["test"], tools: [], messages: [] } }),
 			sessionManager,
 			settings: Settings.isolated(),

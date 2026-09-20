@@ -7,7 +7,7 @@ import { type TodoPhase } from "@oh-my-pi/pi-tui/tools/todo";
 import { TodoTool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { ToolError } from "@oh-my-pi/pi-tui/tools/tool-errors";
 import { createTestToolContext } from "../helpers/tool-context";
 
 function createTool(name: string, execute: AgentTool["execute"]): AgentTool {

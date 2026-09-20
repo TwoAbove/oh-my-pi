@@ -3335,6 +3335,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const wrapped = new ExtensionToolWrapper(createRecordingTool(recordPath), runner);
 			const acpContext = {
@@ -4147,6 +4148,7 @@ describe("ExtensionRunner", () => {
 				tempDir.path(),
 				sessionManager,
 				modelRegistry,
+				"main",
 			);
 			const model = getBundledModel<"anthropic-messages">("anthropic", "claude-sonnet-4-5");
 			if (!model) throw new Error("Expected bundled Anthropic model to exist");

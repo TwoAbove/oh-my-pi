@@ -65,6 +65,7 @@ describe("model mentions", () => {
 			streamFn: createMockModel({ responses: [{ content: ["Synthetic done"] }, { content: ["User done"] }] }).stream,
 		});
 		const agentSession = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: session,
 			modelRegistry: registry,

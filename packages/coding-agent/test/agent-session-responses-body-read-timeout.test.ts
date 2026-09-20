@@ -147,6 +147,7 @@ async function createSessionHarness(options: SessionHarnessOptions = {}): Promis
 		"retry.baseDelayMs": 1,
 	});
 	const session = new AgentSession({
+		agentKind: "main",
 		agent,
 		sessionManager,
 		settings,

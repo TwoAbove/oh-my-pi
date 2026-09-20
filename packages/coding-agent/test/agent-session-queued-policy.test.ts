@@ -94,7 +94,7 @@ describe("queued user delivery policy", () => {
 				options.policy === false ? undefined : { systemPrompt: [...event.systemPrompt, "independent policy"] },
 			),
 		];
-		const runner = new ExtensionRunner(extensions, new ExtensionRuntime(), manager.getCwd(), manager, registry);
+		const runner = new ExtensionRunner(extensions, new ExtensionRuntime(), manager.getCwd(), manager, registry, "main");
 		const model = buildModel({
 			id: "mock",
 			name: "mock",
@@ -121,6 +121,7 @@ describe("queued user delivery policy", () => {
 			},
 		});
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: manager,
 			modelRegistry: registry,

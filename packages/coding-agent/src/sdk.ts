@@ -2967,8 +2967,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				if (!rawTool) return undefined;
 				tool = nativeMcpAdapters.get(rawTool);
 				if (!tool) {
+					const definition = customToolToDefinition(rawTool);
 					tool = wrapRegisteredTool(
-						{ definition: customToolToDefinition(rawTool), extensionPath: "<mcp-native>" },
+						{
+							definition,
+							extensionPath: "<mcp-native>",
+							sourceInfo: extensionToolSourceInfo(definition, "<mcp-native>"),
+						},
 						extensionRunner,
 					);
 					nativeMcpAdapters.set(rawTool, tool);

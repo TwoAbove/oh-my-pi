@@ -138,6 +138,7 @@ it.each(["concern", "nit", "blocker"] as const)(
 		});
 		settings.setModelRole("advisor", "anthropic/claude-sonnet-4-5");
 		const session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

@@ -1024,6 +1024,7 @@ describe("AgentSession advisor toggle", () => {
 		});
 		settings.setModelRole("advisor", `${model.provider}/${model.id}`);
 		const quotaSession = new AgentSession({
+			agentKind: "main",
 			agent: primaryAgent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

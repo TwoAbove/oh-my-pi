@@ -476,6 +476,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			}),
 		} as unknown as ExtensionRunner;
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated(),
@@ -562,7 +563,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry, extensionRunner });
 
 		await session.prompt("First message");
 		await session.waitForIdle();
@@ -595,7 +596,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const sessionManager = SessionManager.inMemory();
 		const settings = Settings.isolated();
 		const modelRegistry = sharedModelRegistry;
-		session = new AgentSession({ agent, sessionManager, settings, modelRegistry, extensionRunner });
+		session = new AgentSession({ agentKind: "main", agent, sessionManager, settings, modelRegistry, extensionRunner });
 
 		await session.prompt("First message");
 		await session.waitForIdle();

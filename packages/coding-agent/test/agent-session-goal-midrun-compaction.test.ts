@@ -310,6 +310,7 @@ describe("AgentSession mid-run threshold compaction", () => {
 			tempDir.path(),
 			SessionManager.inMemory(),
 			sharedModelRegistry,
+			"main",
 		);
 		const waitTool: AgentTool = {
 			name: "wait",

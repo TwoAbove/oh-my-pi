@@ -38,6 +38,7 @@ describe("AgentSession auto-maintenance controls are session-scoped by default",
 		settings = await Settings.loadIsolated({ agentDir, cwd: agentDir });
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } }),
 			sessionManager: SessionManager.create(agentDir, agentDir),
 			settings,

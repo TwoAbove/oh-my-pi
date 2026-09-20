@@ -312,6 +312,7 @@ describe("AgentSession retry delay cap", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,

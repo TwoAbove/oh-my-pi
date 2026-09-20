@@ -41,6 +41,7 @@ describe("InteractiveMode paused-plan guard message", () => {
 		if (!model) throw new Error("Expected claude-sonnet-4-5 to exist in registry");
 		vi.spyOn(modelRegistry, "getApiKey").mockResolvedValue("test-key");
 		session = new AgentSession({
+			agentKind: "main",
 			agent: new Agent({
 				initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
 				streamFn: () => {

@@ -440,6 +440,7 @@ describe("AgentSession retry fallback", () => {
 		};
 
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: SessionManager.inMemory(),
 			settings,
@@ -1903,6 +1904,7 @@ describe("AgentSession retry fallback", () => {
 			]);
 			vi.spyOn(modelRegistry.authStorage, "markUsageLimitReached").mockResolvedValue({ switched: false });
 			session = new AgentSession({
+				agentKind: "main",
 				agent: new Agent({
 					getApiKey: () => "test-key",
 					initialState: { model: primary, systemPrompt: [], tools: [] },
@@ -1978,6 +1980,7 @@ describe("AgentSession retry fallback", () => {
 			vi.spyOn(modelRegistry, "getAvailable").mockReturnValue([primary, fallback]);
 			vi.spyOn(modelRegistry.authStorage, "markUsageLimitReached").mockResolvedValue({ switched: false });
 			session = new AgentSession({
+				agentKind: "main",
 				agent: new Agent({
 					getApiKey: () => "test-key",
 					initialState: { model: primary, systemPrompt: [], tools: [] },
@@ -5729,6 +5732,7 @@ describe("AgentSession retry fallback", () => {
 			});
 
 			session = new AgentSession({
+				agentKind: "main",
 				agent,
 				sessionManager: SessionManager.inMemory(),
 				settings,

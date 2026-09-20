@@ -147,6 +147,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		const allocate = vi.spyOn(sessionManager, "allocateArtifactPath");
 		AsyncJobManager.setInstance(manager);
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager,
 			settings: Settings.isolated(),
@@ -215,6 +216,7 @@ describe("AgentSession owner-routed async delivery", () => {
 		store.adoptArtifactManager(new ArtifactManager(path.join(temp.path(), "artifacts")));
 		const settings = Settings.isolated();
 		session = new AgentSession({
+			agentKind: "main",
 			agent,
 			sessionManager: store,
 			settings,
